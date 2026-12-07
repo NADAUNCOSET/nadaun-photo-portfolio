@@ -38,6 +38,36 @@ function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 }
 
+const HOME_IMAGE = {url:SITE + '/og-image.jpg', width:1200, height:630, type:'image/jpeg', alt:'나다운 프로젝트 사진 포트폴리오'};
+const ORGANIZATION = {'@type':'Organization', '@id':'https://collective.nadaun.co/#organization', name:'NADAUN PROJECT', url:'https://collective.nadaun.co/'};
+
+function workUrl(project) {
+  return SITE + '/?project=' + project.id;
+}
+
+// Keep search descriptions as one natural sentence within 80 characters.
+function fitDescription(lead, tail) {
+  const limit = 80;
+  let text = lead + tail;
+  if (text.length <= limit) return text;
+  const room = Math.max(8, limit - tail.length - 1);
+  return lead.slice(0, room).trimEnd() + '…' + tail;
+}
+
+function jsonLd(value) {
+  return '<script type="application/ld+json">' + JSON.stringify(value).replace(/</g, '\\u003c') + '</script>';
+}
+
+// The same work names the script shows on screen, for visitors and crawlers without JavaScript.
+function noscriptWorks(list, heading) {
+  const items = list.map(item => `<li><a href="${escapeHtml(workUrl(item))}">${escapeHtml(item.name)} · ${escapeHtml(item.category)}</a></li>`).join('');
+  return `<noscript><style>#loader{display:none!important}.nd-noscript-works{position:relative;z-index:9999;padding:96px 24px 48px;background:#1a1a1a;color:#F5F4F0;font:14px/1.7 'Pretendard',sans-serif}.nd-noscript-works a{color:inherit}.nd-noscript-works ul{list-style:none;columns:2 280px;margin:16px 0}</style><section class="nd-noscript-works" aria-label="${escapeHtml(heading)}"><h2>${escapeHtml(heading)}</h2><ul>${items}</ul><p>문의 <a href="mailto:james@nadaun.co">james@nadaun.co</a></p></section></noscript>`;
+}
+
+function sitemapEntries() {
+  return projects.map(project => `<url><loc>${escapeHtml(workUrl(project))}</loc></url>`).join('\n');
+}
+
 function renderPreview(slug = '', id, revision) {
   if (slug && !categories.has(slug)) return null;
   const category = categories.get(slug);
@@ -47,10 +77,11 @@ function renderPreview(slug = '', id, revision) {
   const url = new URL('/' + slug, SITE);
   if (project) url.searchParams.set('project', String(project.id));
   if (revision === '2') url.searchParams.set('s', revision);
+  const home = !project && !category;
   const title = project ? `${project.name} · ${project.category} | NADAUN PROJECT` : category ? `${category} | 나다운 프로젝트 사진 포트폴리오` : template.match(/<title>(.*?)<\/title>/)[1];
-  const description = project ? `${project.name} — 나다운 프로젝트(NADAUN PROJECT)의 ${project.category} 촬영 포트폴리오.` : category ? `나다운 프로젝트(NADAUN PROJECT)의 ${category} 촬영 포트폴리오를 만나보세요.` : template.match(/<meta name="description" content="([^"]+)"/)[1];
-  const image = imageUrl(representative);
-  const alt = `${representative.name} · ${representative.category} — NADAUN Photography`;
+  const description = project ? fitDescription(project.name, ` — 나다운 프로젝트가 촬영한 ${project.category} 사진 작업입니다.`) : category ? fitDescription(`나다운 프로젝트의 ${category} 사진 작업을 모았습니다.`, '') : template.match(/<meta name="description" content="([^"]+)"/)[1];
+  const image = home ? HOME_IMAGE.url : imageUrl(representative);
+  const alt = home ? HOME_IMAGE.alt : `${representative.name} · ${representative.category} — NADAUN Photography`;
   let html = template.replace(/<title>[\s\S]*?<\/title>/, () => '<title>' + escapeHtml(title) + '</title>');
   const values = {
     description, 'og:title':title, 'og:description':description, 'og:url':url.href, 'og:image':image,
@@ -60,11 +91,24 @@ function renderPreview(slug = '', id, revision) {
     const pattern = new RegExp('(<meta (?:name|property)="' + key + '" content=")[^"]*(")');
     html = html.replace(pattern, (_, before, after) => before + escapeHtml(value) + after);
   }
+  const extra = [];
+  if (home) {
+    extra.push(`<meta property="og:image:width" content="${HOME_IMAGE.width}">`, `<meta property="og:image:height" content="${HOME_IMAGE.height}">`, `<meta property="og:image:type" content="${HOME_IMAGE.type}">`);
+  } else {
+    extra.push('<meta property="og:image:type" content="image/webp">');
+  }
+  extra.push(`<meta property="og:image:alt" content="${escapeHtml(alt)}">`, `<meta name="twitter:image:alt" content="${escapeHtml(alt)}">`);
+  if (project) {
+    extra.push(jsonLd({'@context':'https://schema.org', '@type':'ImageObject', name:project.name, contentUrl:imageUrl(project),
+      url:workUrl(project), genre:project.category, creator:ORGANIZATION}));
+  }
   html = html.replace(/(<link rel="canonical" href=")[^"]*(")/, (_, before, after) => before + escapeHtml(url.href) + after)
-    .replace(/\s*<meta property="og:image:(?:width|height)"[^>]*>/g, '')
+    .replace(/\s*<meta property="og:image:(?:width|height|type|alt)"[^>]*>/g, '')
     .replace(/(<link rel="preload" as="image" type="image\/webp" href=")[^"]*(")/, (_, before, after) => before + escapeHtml(coverUrl(representative)) + after)
-    .replace('</head>', `  <meta property="og:image:type" content="image/webp">\n  <meta property="og:image:alt" content="${escapeHtml(alt)}">\n  <meta name="twitter:image:alt" content="${escapeHtml(alt)}">\n</head>`);
+    .replace('</head>', () => '  ' + extra.join('\n  ') + '\n</head>');
+  const listed = category ? projects.filter(item => item.category === category) : projects;
+  html = html.replace(/<body>/, () => '<body>\n' + noscriptWorks(listed, category ? `${category} 사진 작품` : '사진 작품 목록'));
   return {html, image, title, url:url.href, representative, category};
 }
 
-module.exports = {renderPreview, projectById, coverUrl};
+module.exports = {renderPreview, projectById, coverUrl, sitemapEntries};

@@ -9,7 +9,8 @@ const here=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'
 const config=JSON.parse(await readFile(path.join(root,'wrangler.jsonc'),'utf8'));
 const proof=JSON.parse(await readFile(path.join(here,'asset-proof.json'),'utf8'));
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-const headers={'X-Content-Type-Options':'nosniff','X-Frame-Options':'SAMEORIGIN','Referrer-Policy':'no-referrer'};
+const headers={'X-Content-Type-Options':'nosniff','X-Frame-Options':'SAMEORIGIN','Referrer-Policy':'no-referrer','Strict-Transport-Security':'max-age=31536000'};
+const workerAssetPaths=['/index.html','/services-guide.html','/sitemap.xml'];
 
 test('static files bypass Worker while home, API and dynamic metadata retain Worker routing',async()=>{
  assert.ok(Array.isArray(config.assets.run_worker_first),'Every static request still invokes the Worker');
@@ -20,10 +21,12 @@ test('static files bypass Worker while home, API and dynamic metadata retain Wor
  }
  if(site.includes('video'))required.push('/share-image/*','/brand','/brand/*','/beauty','/beauty/*','/vcr','/vcr/*','/portrait','/portrait/*');
  for(const route of required)assert.ok(config.assets.run_worker_first.includes('/*')||config.assets.run_worker_first.includes(route),'Missing dynamic route '+route);
- const staticFile=publicPaths.find(p=>p!=='/index.html'&&!Object.hasOwn(manifestRoutes,p));
+ const staticFile=publicPaths.find(p=>!workerAssetPaths.includes(p)&&!Object.hasOwn(manifestRoutes,p));
  assert.ok(staticFile);
  assert.ok(config.assets.run_worker_first.includes('!'+staticFile),'Static candidate still forced through Worker');
- const staticPaths=publicPaths.filter(p=>p!=='/index.html'&&!Object.hasOwn(manifestRoutes,p));
+ const staticPaths=publicPaths.filter(p=>!workerAssetPaths.includes(p)&&!Object.hasOwn(manifestRoutes,p));
+ assert.deepEqual(proof.workerAssetPaths,workerAssetPaths);
+ for(const p of workerAssetPaths)assert.ok(!config.assets.run_worker_first.includes('!'+p),'Page must keep Worker routing '+p);
  assert.deepEqual(config.assets.run_worker_first.filter(p=>p.startsWith('!')).sort(),staticPaths.map(p=>'!'+p).sort());
 });
 

@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 const here=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'..'),site=path.basename(root);
 const source=site==='nadaun-photo-portfolio'?root:path.join(root,'src'),publicDir=path.join(here,'public');
 await mkdir(publicDir,{recursive:true});
-const extensions=new Set(['.html','.css','.js','.webmanifest','.ico','.png','.svg']);
+const extensions=new Set(['.html','.css','.js','.webmanifest','.ico','.png','.svg','.jpg']);
 const records=[];
 for(const item of await readdir(source,{withFileTypes:true})){
  const name=item.name;
@@ -15,13 +15,15 @@ for(const item of await readdir(source,{withFileTypes:true})){
 }
 if(!records.some(x=>x.path==='/index.html'))throw Error('Missing public index');
 const manifestRoutes=site==='nadaun-agency-portfolio'?{'/agency-manifest.json':'https://media.nadaun.co/agency/manifest.json'}:site==='nadaun-video-portfolio'?{'/video-manifest.json':'https://media.nadaun.co/video/manifest.json'}:{};
-const securityHeaders={'X-Content-Type-Options':'nosniff','X-Frame-Options':'SAMEORIGIN','Referrer-Policy':'no-referrer'};
+const securityHeaders={'X-Content-Type-Options':'nosniff','X-Frame-Options':'SAMEORIGIN','Referrer-Policy':'no-referrer','Strict-Transport-Security':'max-age=31536000'};
 const headersBody='/*\n'+Object.entries(securityHeaders).map(([key,value])=>'  '+key+': '+value).join('\n')+'\n';
 await writeFile(path.join(publicDir,'_headers'),headersBody);
 const assetControlFiles=[{path:'/_headers',bytes:Buffer.byteLength(headersBody),sha256:createHash('sha256').update(headersBody).digest('hex'),servedAsAsset:false}];
 const workerFirstPaths=JSON.parse(await readFile(path.join(root,'wrangler.jsonc'),'utf8')).assets.run_worker_first;
 if(!Array.isArray(workerFirstPaths))throw Error('Selective Worker-first paths required');
-const staticPaths=records.map(record=>record.path).filter(pathname=>pathname!=='/index.html'&&!Object.hasOwn(manifestRoutes,pathname));
+// Pages and the sitemap stay on the Worker for https redirects, HSTS and the generated work list.
+const workerAssetPaths=['/index.html','/services-guide.html','/sitemap.xml'];
+const staticPaths=records.map(record=>record.path).filter(pathname=>!workerAssetPaths.includes(pathname)&&!Object.hasOwn(manifestRoutes,pathname));
 for(const pathname of staticPaths)if(!workerFirstPaths.includes('!'+pathname))throw Error('Missing explicit static bypass '+pathname);
 for(const pattern of workerFirstPaths.filter(value=>value.startsWith('!')))if(!staticPaths.includes(pattern.slice(1)))throw Error('Unapproved static bypass '+pattern);
 const requiredWorkerPaths=['/','/index.html','/api/*',...Object.keys(manifestRoutes)];
@@ -32,7 +34,7 @@ await writeFile(path.join(here,'public-routes.mjs'),'export const publicPaths = 
 const legacy=(await readFile(path.join(root,'api/contact.js'),'utf8')).replace('handler(req, res)','handler(req, res, env)').replaceAll('process.env.RESEND_API_KEY','env.RESEND_API_KEY');
 if(legacy.includes('process.env'))throw Error('Unconverted environment dependency');
 await writeFile(path.join(here,'contact-handler.mjs'),legacy);
-await writeFile(path.join(here,'asset-proof.json'),JSON.stringify({site,preparedAt:new Date().toISOString(),publicFiles:records,manifestRoutes,securityHeaders,assetControlFiles,workerFirstPaths,requiredWorkerPaths,requiredSecretNames:['RESEND_API_KEY'],excluded:'Only explicit public top-level HTML/CSS/JS/icons/metadata are staged; no private dirs, source helpers, env or originals. Original contact code is bundled server-side only with env binding adaptation.'},null,2)+'\n');
+await writeFile(path.join(here,'asset-proof.json'),JSON.stringify({site,preparedAt:new Date().toISOString(),publicFiles:records,manifestRoutes,securityHeaders,assetControlFiles,workerFirstPaths,workerAssetPaths,requiredWorkerPaths,requiredSecretNames:['RESEND_API_KEY'],excluded:'Only explicit public top-level HTML/CSS/JS/icons/metadata are staged; no private dirs, source helpers, env or originals. Original contact code is bundled server-side only with env binding adaptation.'},null,2)+'\n');
 console.log(JSON.stringify({site,files:records.length,bytes:records.reduce((n,x)=>n+x.bytes,0),manifestRoutes,requiredSecretNames:['RESEND_API_KEY']}));
 
 import vm from 'node:vm';
@@ -45,7 +47,7 @@ if(site==='nadaun-photo-portfolio'){
  const projects=vm.runInNewContext('('+projectMatch[1]+')',{imgs:()=>[],imgsSpread:()=>[]},{timeout:1000});
  const slugs=vm.runInNewContext('('+slugMatch[1]+')',{}, {timeout:1000});
  await writeFile(path.join(here,'source-data.mjs'),'export const template='+JSON.stringify(template)+';\nexport const projects='+JSON.stringify(projects)+';\nexport const slugs='+JSON.stringify(slugs)+';\n');
- runtime="import {createHash} from 'node:crypto';\nimport {template,projects,slugs} from './source-data.mjs';\nconst SITE='https://photo.nadaun.co';\nconst categories=new Map(Object.entries(slugs).map(([category,slug])=>[slug,category]));\nconst byId=new Map(projects.map(project=>[String(project.id),project]));\n"+originalPreview.slice(originalPreview.indexOf('function projectById')).replace(/module[.]exports[\s\S]*$/,'')+"\nexport {renderPreview,projectById,coverUrl};\n";
+ runtime="import {createHash} from 'node:crypto';\nimport {template,projects,slugs} from './source-data.mjs';\nconst SITE='https://photo.nadaun.co';\nconst categories=new Map(Object.entries(slugs).map(([category,slug])=>[slug,category]));\nconst byId=new Map(projects.map(project=>[String(project.id),project]));\n"+originalPreview.slice(originalPreview.indexOf('function projectById')).replace(/module[.]exports[\s\S]*$/,'')+"\nexport {renderPreview,projectById,coverUrl,sitemapEntries};\n";
 }else{
  const fallback=JSON.parse(await readFile(path.join(root,'_content/video-manifest.json'),'utf8'));
  const posterVersion=template.match(/const POSTER_VER = '([^']+)'/)[1];
@@ -54,7 +56,7 @@ if(site==='nadaun-photo-portfolio'){
  await writeFile(path.join(here,'video-rules.mjs'),template.slice(start,end)+'\nexport {matchesCategory,canonicalVideoFile};\n');
  await writeFile(path.join(here,'source-data.mjs'),'export const template='+JSON.stringify(template)+';\nexport const fallback='+JSON.stringify(fallback)+';\nexport const posterVersion='+JSON.stringify(posterVersion)+';\n');
  const definitions=originalPreview.slice(originalPreview.indexOf('const validGalleries'),originalPreview.indexOf('function normalizeManifest'));
- runtime="import {createHash} from 'node:crypto';\nimport {template,fallback,posterVersion} from './source-data.mjs';\nimport {matchesCategory,canonicalVideoFile} from './video-rules.mjs';\nconst SITE='https://video.nadaun.co',MEDIA='https://media.nadaun.co/video/';\nconst rules={matchesCategory,canonicalVideoFile};\n"+definitions+originalPreview.slice(originalPreview.indexOf('function normalizeManifest')).replace(/module[.]exports[\s\S]*$/,'')+"\nexport {loadManifest,normalizeManifest,renderPreview,selection,findImage,posterUrl,imageId,rules};\n";
+ runtime="import {createHash} from 'node:crypto';\nimport {template,fallback,posterVersion} from './source-data.mjs';\nimport {matchesCategory,canonicalVideoFile} from './video-rules.mjs';\nconst SITE='https://video.nadaun.co',MEDIA='https://media.nadaun.co/video/';\nconst rules={matchesCategory,canonicalVideoFile};\n"+definitions+originalPreview.slice(originalPreview.indexOf('function normalizeManifest')).replace(/module[.]exports[\s\S]*$/,'')+"\nexport {loadManifest,normalizeManifest,renderPreview,selection,findImage,posterUrl,imageId,rules,sitemapEntries};\n";
 }
 await writeFile(path.join(here,'preview-runtime.mjs'),runtime);
 for(const [input,output]of [['share.js','share-route.mjs'],['share-image.js','share-image-route.mjs']]){
