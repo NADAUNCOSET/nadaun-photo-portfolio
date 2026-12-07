@@ -1,5 +1,9 @@
 # Cloudflare recovery package — nadaun-photo-portfolio
 
+## 현재 상태 — 2026-12-07
+
+배포: NAS 원본 → GitHub `main` 커밋 294566a → Mac에서 `wrangler@4.107.0 deploy --config wrangler.jsonc --keep-vars`(Cloudflare 버전 `67569be3-2c07-4ab1-bd14-673b6badd129`). 사이트 점검 후속 수정(http→https 308·HSTS, 설명 80자 이내, 홈 공유 이미지 `/og-image.jpg` 1200×630, 문의 메일 james@nadaun.co, noscript 작품 목록, Worker가 만드는 작품 sitemap, 작품 페이지 ImageObject) 반영·라이브 확인. `index.html`·`services-guide.html`·`sitemap.xml`은 Worker를 거친다(정적 우회 목록에서 뺌). 자동 사진 동기화(`_auto_sync.py`)는 그대로이며 배포 때 `prepare-assets.mjs`가 sitemap 작품 목록을 다시 만든다. 기록 `_claude/logs/site-audit-20261207/fix_photo_video.md`.
+
 ## Current state — 2026-11-02 afternoon
 
 Canonical URL: [https://photo.nadaun.co](https://photo.nadaun.co). Source: [NADAUNCOSET/nadaun-photo-portfolio](https://github.com/NADAUNCOSET/nadaun-photo-portfolio) from the existing NAS `_Site/nadaun-photo-portfolio` master. The Worker and canonical domain were deployed; home200 is verified. GitHub automatic deployment linking and each business feature are separate checks.
