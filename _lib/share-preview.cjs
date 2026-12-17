@@ -54,6 +54,11 @@ function fitDescription(lead, tail) {
   return lead.slice(0, room).trimEnd() + '…' + tail;
 }
 
+function projectDescription(project) {
+  const year = /^\d{4}$/.test(project.year) ? `${project.year}년에 ` : '';
+  return fitDescription(project.name, ` — 나다운 프로젝트가 ${year}촬영한 ${project.category} 사진을 포트폴리오에서 확인하세요.`);
+}
+
 function jsonLd(value) {
   return '<script type="application/ld+json">' + JSON.stringify(value).replace(/</g, '\\u003c') + '</script>';
 }
@@ -79,7 +84,7 @@ function renderPreview(slug = '', id, revision) {
   if (revision === '2') url.searchParams.set('s', revision);
   const home = !project && !category;
   const title = project ? `${project.name} · ${project.category} | NADAUN PROJECT` : category ? `${category} | 나다운 프로젝트 사진 포트폴리오` : template.match(/<title>(.*?)<\/title>/)[1];
-  const description = project ? fitDescription(project.name, ` — 나다운 프로젝트가 촬영한 ${project.category} 사진 작업입니다.`) : category ? fitDescription(`나다운 프로젝트의 ${category} 사진 작업을 모았습니다.`, '') : template.match(/<meta name="description" content="([^"]+)"/)[1];
+  const description = project ? projectDescription(project) : category ? fitDescription(`나다운 프로젝트의 ${category} 사진 작업을 모았습니다.`, '') : template.match(/<meta name="description" content="([^"]+)"/)[1];
   const image = home ? HOME_IMAGE.url : imageUrl(representative);
   const alt = home ? HOME_IMAGE.alt : `${representative.name} · ${representative.category} — NADAUN Photography`;
   let html = template.replace(/<title>[\s\S]*?<\/title>/, () => '<title>' + escapeHtml(title) + '</title>');
