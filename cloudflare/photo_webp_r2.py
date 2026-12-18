@@ -31,6 +31,67 @@ DEFAULT_TARGET_BYTES = 200_000
 HARD_MAX_BYTES = 500_000
 CACHE_CONTROL = "public, max-age=31536000, immutable"
 SUPPORTED_EXTS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
+CANONICAL_PHOTO_CATEGORIES = (
+    "Corporate",
+    "Concert & Festival",
+    "External Event",
+    "Lookbook",
+    "Editorial",
+    "Collaboration",
+    "Magazine",
+    "Poster",
+    "Portrait",
+    "COMPANY PROFILE",
+    "Business Profile",
+    "Actor Profile",
+    "Family",
+    "Couple",
+)
+CANONICAL_PHOTO_CATEGORY_SET = frozenset(CANONICAL_PHOTO_CATEGORIES)
+
+
+def validate_portfolio_r2_path(
+    r2_path: str,
+    *,
+    expected_category: str = "",
+    is_file_key: bool = False,
+) -> str:
+    """Validate that a photo/portfolio/... R2 prefix or key uses an official category folder.
+
+    Returns the validated folder category (or '' for non-portfolio keys such as photo/nadaun_logo.webp).
+    """
+    clean = unicodedata.normalize("NFC", str(r2_path or "").strip().strip("/"))
+    if not clean.startswith("photo/portfolio/"):
+        return ""
+    parts = [p for p in clean.split("/") if p]
+    min_parts = 5 if is_file_key else 4
+    if len(parts) < min_parts:
+        expected_fmt = (
+            "photo/portfolio/<카테고리>/<프로젝트>/<파일>.webp"
+            if is_file_key
+            else "photo/portfolio/<카테고리>/<프로젝트>"
+        )
+        raise ValueError(
+            f"포트폴리오 R2 경로에 카테고리/프로젝트 폴더가 누락됨: {r2_path!r} (형식: {expected_fmt})"
+        )
+    folder_cat = parts[2]
+    if folder_cat not in CANONICAL_PHOTO_CATEGORY_SET:
+        allowed = ", ".join(CANONICAL_PHOTO_CATEGORIES)
+        raise ValueError(
+            f"포트폴리오 R2 폴더 카테고리({folder_cat!r})가 공식 카테고리 목록과 불일치합니다. 허용: {allowed}"
+        )
+    if expected_category:
+        exp_norm = unicodedata.normalize("NFC", str(expected_category).strip())
+        if exp_norm not in CANONICAL_PHOTO_CATEGORY_SET:
+            allowed = ", ".join(CANONICAL_PHOTO_CATEGORIES)
+            raise ValueError(
+                f"지정 카테고리({exp_norm!r})가 공식 카테고리 목록에 없습니다. 허용: {allowed}"
+            )
+        if exp_norm != folder_cat:
+            raise ValueError(
+                f"카테고리·폴더 경로 불일치: 지정 카테고리({exp_norm}) ≠ R2 폴더({folder_cat}) [{r2_path}]"
+            )
+    return folder_cat
 
 
 def sha256_bytes(data: bytes) -> str:
@@ -383,6 +444,11 @@ def main(argv=None):
     parser.add_argument("--local-out", type=Path, help="Optional local output path for --file.")
     parser.add_argument("--src-dir", type=Path, help="Local directory containing source images.")
     parser.add_argument("--r2-prefix", default="", help="Destination R2 prefix for --src-dir.")
+    parser.add_argument(
+        "--category",
+        default="",
+        help="Optional canonical portfolio category to cross-check against photo/portfolio/<category>/...",
+    )
     parser.add_argument("--sequential", action="store_true", help="Rename directory outputs to 00.webp, 01.webp, ...")
     parser.add_argument("--max-edge", type=int, default=DEFAULT_MAX_EDGE)
     parser.add_argument("--target-bytes", type=int, default=DEFAULT_TARGET_BYTES)
@@ -422,6 +488,15 @@ def main(argv=None):
     if args.file:
         if args.upload and not args.r2_key.lower().endswith(".webp"):
             parser.error("--r2-key must end with .webp")
+        key = args.r2_key or f"photo/{args.file.stem}.webp"
+        try:
+            folder_category = validate_portfolio_r2_path(
+                key,
+                expected_category=args.category,
+                is_file_key=True,
+            )
+        except ValueError as exc:
+            raise SystemExit(f"카테고리·폴더 경로 검증 실패: {exc}") from exc
         raw = args.file.read_bytes()
         webp_bytes, meta = encode_webp_under_limit(
             raw,
@@ -432,12 +507,12 @@ def main(argv=None):
         if args.local_out:
             args.local_out.parent.mkdir(parents=True, exist_ok=True)
             args.local_out.write_bytes(webp_bytes)
-        key = args.r2_key or f"photo/{args.file.stem}.webp"
         entry = {
             "source": str(args.file),
             "sourceBytes": len(raw),
             "sourceSha256": sha256_bytes(raw),
             "targetKey": key,
+            "folderCategory": folder_category,
             "url": public_url_for_key(key),
             "sha256": sha256_bytes(webp_bytes),
             "md5": md5_bytes(webp_bytes),
@@ -450,11 +525,19 @@ def main(argv=None):
     if args.src_dir:
         if not args.r2_prefix:
             parser.error("--r2-prefix is required with --src-dir")
+        clean_prefix = args.r2_prefix.strip("/")
+        try:
+            folder_category = validate_portfolio_r2_path(
+                clean_prefix,
+                expected_category=args.category,
+                is_file_key=False,
+            )
+        except ValueError as exc:
+            raise SystemExit(f"카테고리·폴더 경로 검증 실패: {exc}") from exc
         files = sorted(
             p for p in args.src_dir.iterdir()
             if p.is_file() and not p.name.startswith(".") and p.suffix.lower() in SUPPORTED_EXTS
         )
-        clean_prefix = args.r2_prefix.strip("/")
         for idx, fp in enumerate(files):
             raw = fp.read_bytes()
             webp_bytes, meta = encode_webp_under_limit(
@@ -470,6 +553,7 @@ def main(argv=None):
                 "sourceBytes": len(raw),
                 "sourceSha256": sha256_bytes(raw),
                 "targetKey": key,
+                "folderCategory": folder_category,
                 "url": public_url_for_key(key),
                 "sha256": sha256_bytes(webp_bytes),
                 "md5": md5_bytes(webp_bytes),

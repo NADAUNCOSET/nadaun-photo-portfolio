@@ -7,10 +7,42 @@ NADAUN Portfolio 사진 셋업 스크립트 (레거시 보조 도구 — WebP �
 """
 
 import argparse
+import unicodedata
 from pathlib import Path
 from compress_photos import compress, find_duplicate_files, sha256_file
 
 EXTS = {'.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff'}
+CANONICAL_PHOTO_CATEGORIES = (
+    'Corporate',
+    'Concert & Festival',
+    'External Event',
+    'Lookbook',
+    'Editorial',
+    'Collaboration',
+    'Magazine',
+    'Poster',
+    'Portrait',
+    'COMPANY PROFILE',
+    'Business Profile',
+    'Actor Profile',
+    'Family',
+    'Couple',
+)
+CANONICAL_PHOTO_CATEGORY_SET = frozenset(CANONICAL_PHOTO_CATEGORIES)
+
+
+def validate_category_and_slug(category: str, slug: str) -> tuple[str, str]:
+    cat_norm = unicodedata.normalize('NFC', str(category or '').strip())
+    slug_norm = unicodedata.normalize('NFC', str(slug or '').strip())
+    if cat_norm not in CANONICAL_PHOTO_CATEGORY_SET:
+        raise ValueError(
+            f"공식 카테고리가 아닙니다: {cat_norm!r} (허용: {', '.join(CANONICAL_PHOTO_CATEGORIES)})"
+        )
+    if not slug_norm or '/' in slug_norm or '\\' in slug_norm or slug_norm in ('.', '..'):
+        raise ValueError(
+            f"프로젝트 슬러그는 단일 폴더명이어야 합니다 (카테고리 경로 중첩 금지): {slug_norm!r}"
+        )
+    return cat_norm, slug_norm
 
 def get_photos(src_dir: Path):
     return [f for f in sorted(src_dir.rglob('*')) if f.is_file() and not f.name.startswith('.') and f.suffix.lower() in EXTS]
@@ -26,6 +58,7 @@ def _find_existing_cover_match(dst_dir: Path, target_dir: Path, cover_sha256: st
     return None
 
 def build_webp_project(src_dir: Path, dst_dir: Path, category: str, slug: str, display: str, year: str, project_id: int, *, allow_duplicates: bool = False):
+    category, slug = validate_category_and_slug(category, slug)
     photos = get_photos(src_dir)
     if not photos:
         raise ValueError(f"사진 없음: {src_dir}")

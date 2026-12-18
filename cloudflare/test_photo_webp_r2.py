@@ -211,6 +211,65 @@ class PhotoWebpDuplicateGuardTest(unittest.TestCase):
         self.assertEqual(len(conflicts), 1)
         self.assertEqual(conflicts[0]["matches"][0]["key"], "photo/portfolio/Family/20240301_김성기/00.webp")
 
+    def test_portfolio_r2_path_and_setup_category_validation(self):
+        # Valid canonical category path passes
+        self.assertEqual(
+            pwr.validate_portfolio_r2_path(
+                "photo/portfolio/Actor Profile/20221022_JULIE",
+                expected_category="Actor Profile",
+            ),
+            "Actor Profile",
+        )
+        # Non-portfolio asset key (e.g. brand logo) passes without category folder
+        self.assertEqual(pwr.validate_portfolio_r2_path("photo/nadaun_logo.webp", is_file_key=True), "")
+
+        # Category != R2 folder category is blocked
+        with self.assertRaises(ValueError) as cm_mm:
+            pwr.validate_portfolio_r2_path(
+                "photo/portfolio/Business Profile/20221022_JULIE",
+                expected_category="Actor Profile",
+            )
+        self.assertIn("카테고리·폴더 경로 불일치", str(cm_mm.exception))
+
+        # Non-canonical category folder name (wrong casing / typo) is blocked
+        with self.assertRaises(ValueError) as cm_bad:
+            pwr.validate_portfolio_r2_path("photo/portfolio/actor profile/20221022_JULIE")
+        self.assertIn("공식 카테고리 목록과 불일치", str(cm_bad.exception))
+
+        # Missing category folder segment is blocked
+        with self.assertRaises(ValueError) as cm_flat:
+            pwr.validate_portfolio_r2_path("photo/portfolio/20221022_JULIE")
+        self.assertIn("카테고리/프로젝트 폴더가 누락", str(cm_flat.exception))
+
+        # CLI blocks mismatched --category vs --r2-prefix before encoding/uploading
+        with tempfile.TemporaryDirectory() as tmp:
+            src_dir = Path(tmp) / "julie"
+            src_dir.mkdir()
+            (src_dir / "01.jpg").write_bytes(_make_jpg_bytes((80, 120, 160)))
+            with self.assertRaises(SystemExit) as cm_cli:
+                pwr.main(
+                    [
+                        "--src-dir",
+                        str(src_dir),
+                        "--r2-prefix",
+                        "photo/portfolio/Business Profile/20221022_JULIE",
+                        "--category",
+                        "Actor Profile",
+                        "--sequential",
+                        "--skip-cover-dup-check",
+                    ]
+                )
+            self.assertIn("카테고리·폴더 경로 검증 실패", str(cm_cli.exception))
+
+            # setup_portfolio rejects invalid category or nested slash slug
+            with self.assertRaises(ValueError) as cm_cat:
+                setup_portfolio.build_webp_project(src_dir, Path(tmp) / "out", "actor profile", "20221022_JULIE", "JULIE", "2022", 1179)
+            self.assertIn("공식 카테고리가 아닙니다", str(cm_cat.exception))
+
+            with self.assertRaises(ValueError) as cm_slug:
+                setup_portfolio.build_webp_project(src_dir, Path(tmp) / "out", "Actor Profile", "Business Profile/20221022_JULIE", "JULIE", "2022", 1179)
+            self.assertIn("단일 폴더명", str(cm_slug.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

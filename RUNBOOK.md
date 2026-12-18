@@ -22,13 +22,14 @@
      `python3 -B cloudflare/photo_webp_r2.py --file images/nadaun_logo.png --r2-key photo/nadaun_logo.webp --lossless --max-edge 4096 --local-out images/nadaun_logo.webp --upload`
    - 로컬 압축 보조 도구 `compress_photos.py` 및 `setup_portfolio.py`도 긴 변 1000px·sRGB·EXIF 정방향·500KB 상한·`.webp` 전용으로 통일되어 있으며 `.jpg` 경로를 생성하지 않는다.
 
-## 3. 자동 배포 차단 가드 및 대표 이미지 중복 방지 체계 (`cloudflare/webp-guard.mjs`)
+## 3. 자동 배포 차단 가드 및 대표 이미지 중복 · 카테고리·폴더 정합 체계 (`cloudflare/webp-guard.mjs`)
 
 - `cloudflare/prepare-assets.mjs`(빌드·`wrangler deploy` 시 자동 실행)가 실행 시작 시 `assertPhotoPortfolioWebp()`를 호출한다.
 - 아래 위반이 **1건이라도** 있으면 `cloudflare/public` 스테이징과 배포를 즉시 중단한다.
   - 공개 HTML(`index.html`, `nadaun-portfolio.html`, `services-guide.html`)에 `.png`/`.jpg` 등 비-WebP `<img src>` 또는 비-R2 외부 이미지가 포함된 경우
   - `PROJECTS` 배열(작은따옴표·큰따옴표·`imgs()`·`imgsSpread()` 전체)에 `.webp`가 아닌 `cover` 또는 `photos`가 포함된 경우
   - `PROJECTS` 배열에 **프로젝트 ID 중복** 또는 **대표 이미지(`cover`) 경로 중복**(NFC/NFD·`?v=` 쿼리 정규화 기준)이 포함된 경우
+  - `PROJECTS` 배열에 **비공식 카테고리** 또는 **카테고리·폴더 경로 불일치**(`category` ≠ `cover`/`photos`의 `images/portfolio/<카테고리>/...` 또는 `index.html` 카테고리 폴더 누락)가 포함된 경우
 - **대표 이미지 바이너리 중복 5중 차단 (2026-12-18 보강)**:
   1. **로컬 압축·셋업(`compress_photos.py`, `setup_portfolio.py`)**: 입력 폴더 내 바이너리 중복 파일과 기존 로컬 프로젝트 표지(`00.webp`) 중복을 변환 단계에서 차단한다.
   2. **수동 R2 업로드(`cloudflare/photo_webp_r2.py`)**: 인코딩된 WebP의 MD5(단일 업로드 R2 ETag)를 계산해 배치 내 중복 및 `index.html` 기존 라이브 대표 이미지 ETag와의 충돌을 업로드 전에 차단한다(`--check-existing-covers`로 dry-run 사전 검증 가능).
@@ -41,6 +42,17 @@
      - 연도 오기 등으로 과거에 이미 게시된 중복 쌍이 발견되면 NAS 원본·R2 파일을 임의로 지우지 않고, 먼저 양쪽 원본의 파일 크기·EXIF 촬영/내보내기 일시(`DateTime`)를 대조한다.
      - 대표님 확인 후 중복 항목만 `_claude/jellyfin_proxy/_r2/_photo_tombstones.json`과 `_gen_photo_projects.py` `EXCLUDE`에 등록하고 `index.html` 노출 카드만 정리한다.
      - 2026-12-18 확인된 기존 잔존 1쌍(`Family/20240301_김성기/00.webp` ↔ `Family/20250301_김성기/00.webp`): 양쪽 원본 `A2.jpg`(127,793B) 완전 동일, Capture One EXIF `DateTime=2025:03:03 14:00:03` 확인(2025년본이 원본 연도, 2024년 카드는 연도 오기 중복 후보).
+- **카테고리·폴더 경로 불일치 5중 차단 (2026-12-19 보강)**:
+  1. **로컬 셋업(`setup_portfolio.py`)**: `--category`가 14개 공식 카테고리(`CANONICAL_PHOTO_CATEGORIES`)와 정확히 일치하고 `--slug`에 중첩 `/`가 없는지 검증한다.
+  2. **수동 R2 업로드(`cloudflare/photo_webp_r2.py`)**: `photo/portfolio/<카테고리>/<프로젝트>` 경로의 폴더명이 공식 카테고리 목록과 일치하는지 검증하고, `--category` 지정 시 R2 폴더명과 교차 검증해 불일치 업로드를 차단한다.
+  3. **20분 자동 동기화(`_claude/jellyfin_proxy/_r2/_photo_worker.py`, `_gen_photo_projects.py`, `_inject_projects.py`, `_photo_cover_guard.py`)**:
+     - `_photo_worker.py`: `UPLOAD_CATEGORY_OVERRIDES`의 모든 값이 공식 `KNOWN_CATS`에 속하는지 시작 시 검증한다.
+     - `_gen_photo_projects.py`: `_pfx()`가 대표 지정 카테고리(`FORCE_CAT` 포함) R2 경로를 `_folder_category_full.json`보다 우선 선택하고, 신규 카드의 `category`≠R2 폴더 불일치를 `filter_new_category_mismatches()`로 생성 단계에서 차단한다.
+     - `_inject_projects.py`: `find_injected_category_mismatches()`가 신규·변경 항목의 카테고리·폴더 경로 불일치를 감지하면 `index.html`을 수정하지 않고 중단(exit 2)한다.
+  4. **빌드·배포 차단 및 전수 점검(`cloudflare/webp-guard.mjs`, `_private/operations/r2-photo-audit-20261216/r2_photo_audit.py`)**: `prepare-assets.mjs` 실행 시 `index.html` 전 프로젝트의 `category`와 `cover`·`photos` 폴더 카테고리를 대조해 1건이라도 불일치하면 배포를 차단하고, `r2_photo_audit.py --fail-on-mismatches`로 라이브 불일치 리포트를 출력한다.
+  5. **기존 작품 카테고리 재분류 표준 절차(원본·기존 R2 임의 이동·삭제 금지)**:
+     - 대표 지시로 작품 카테고리를 바꿀 때는 `FORCE_CAT`만 수정하지 않고 ① 기존 R2 WebP를 신규 카테고리 경로(`photo/portfolio/<신규카테고리>/<폴더>/`)로 비파괴 복사(구 R2·NAS 원본 보존) → ② `_folder_category_full.json`·`_photo_worker.py` `UPLOAD_CATEGORY_OVERRIDES`·`_gen_photo_projects.py` `FORCE_CAT` 동시 반영 → ③ `index.html` 갱신·`webp-guard.mjs` 통과·Cloudflare 배포·`production_lines.py` 검증 순으로 끝까지 맞춘다.
+     - 2026-12-19 `#1179 JULIE`(`Actor Profile≠Business Profile`) 1건도 위 절차로 R2 비파괴 복사(4장) 및 동기화 메타·`index.html` 정합화를 완료해 불일치 0건을 달성했다.
 
 ## 4. 배포 전후 필수 검증 절차
 
@@ -48,7 +60,7 @@
    ```bash
    node cloudflare/prepare-assets.mjs
    ```
-2. **단위·회귀 테스트 전원 통과 확인 (Node 58건 + Python 26건)**:
+2. **단위·회귀 테스트 전원 통과 확인**:
    ```bash
    node --test cloudflare/webp-guard.test.mjs cloudflare/worker.test.mjs cloudflare/asset-delivery.test.mjs cloudflare/adsense.test.mjs cloudflare/contact-origin.test.mjs cloudflare/photo-cache-version.test.mjs
    python3 -B -m unittest discover -s cloudflare -p "test_*.py" -v
@@ -65,13 +77,13 @@
      ```bash
      node cloudflare/webp-guard.mjs --live --fail-on-cover-dups
      ```
-   - 전체 프로젝트(작은따옴표·큰따옴표 모두 포함) 전수 R2 HEAD + 표지 중복 점검 리포트:
+   - 전체 프로젝트(작은따옴표·큰따옴표 모두 포함) 전수 R2 HEAD + 표지 중복·카테고리 불일치 점검 리포트:
      ```bash
-     python3 -B _private/operations/r2-photo-audit-20261216/r2_photo_audit.py --covers-only
+     python3 -B _private/operations/r2-photo-audit-20261216/r2_photo_audit.py --covers-only --fail-on-mismatches
      ```
      (전체 6,386장 점검 시 `--covers-only` 생략)
    - 일일 사이트 점검 회귀 확인:
      ```bash
      python3 -B -c "import sys; sys.path.insert(0, '/Volumes/NADAUNPROJECT/_claude/scripts/staff_board'); import production_lines as pl; s = next(x for x in pl.SITES if x['id']=='site_photo'); print(pl.check_site(s))"
      ```
-     `problems: []`, `warn: []`, `images.non_webp: 0`, `images.no_cache: 0`, `images.big: 0`, `photo_covers.etag_dup_groups: []` 확인 후 완료로 기록한다.
+     `problems: []`, `images.non_webp: 0`, `images.no_cache: 0`, `images.big: 0`, `photo_covers.category_folder_mismatches: []` 확인 후 완료로 기록한다.

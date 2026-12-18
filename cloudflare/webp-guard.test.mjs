@@ -10,6 +10,7 @@ import {
   auditLiveUrls,
   auditPhotoPortfolio,
   auditProjectsCatalog,
+  extractPortfolioFolderCategory,
   findLiveCoverDuplicates,
 } from './webp-guard.mjs';
 
@@ -22,6 +23,7 @@ test('current photo.nadaun.co HTML and all PROJECTS pass WebP/R2 guard with zero
   assert.ok(report.projects >= 300, `Expected >=300 projects, got ${report.projects}`);
   assert.ok(report.photos >= 6000, `Expected >=6000 photos, got ${report.photos}`);
   assert.ok(report.staticR2Urls.includes('https://media.nadaun.co/photo/nadaun_logo.webp'));
+  assert.equal(report.categoryFolderMismatches.length, 0);
   assert.equal(report.violations.length, 0);
 });
 
@@ -194,4 +196,49 @@ test('findLiveCoverDuplicates detects identical R2 ETag across distinct cover UR
     dups[0].projects.map((p) => p.id),
     [1008, 1019],
   );
+});
+
+test('auditProjectsCatalog blocks category/folder path mismatches, non-canonical categories, and missing category segments', () => {
+  assert.equal(extractPortfolioFolderCategory('images/portfolio/Actor Profile/20221022_JULIE/00.webp'), 'Actor Profile');
+  assert.equal(extractPortfolioFolderCategory('images/portfolio/pepsi-festa/00.webp'), '');
+  const html = `
+<script>
+const PROJECTS = [
+  { id:1179, name:"JULIE", category:"Actor Profile", year:'2022', cover:'images/portfolio/Business Profile/20221022_JULIE/00.webp', photos: imgs("Business Profile/20221022_JULIE", 4) },
+  { id:1180, name:"MIXED", category:"Actor Profile", year:'2026', cover:'images/portfolio/Actor Profile/20260101_ok/00.webp', photos: imgs("Business Profile/20260101_ok", 2) },
+  { id:1181, name:"FLAT", category:"Corporate", year:'2026', cover:'images/portfolio/flat-slug/00.webp', photos: imgs("flat-slug", 1) },
+  { id:1182, name:"TYPO", category:"actor profile", year:'2026', cover:'images/portfolio/Actor Profile/20260102_typo/00.webp', photos: imgs("Actor Profile/20260102_typo", 1) }
+];
+</script>`;
+  const report = auditProjectsCatalog(html, 'index.html');
+  assert.equal(report.categoryFolderMismatches.length, 8);
+  assert.ok(report.violations.some((v) => v.project === '1179:JULIE' && /Actor Profile≠Business Profile/.test(v.reason)));
+  assert.ok(report.violations.some((v) => v.project === '1180:MIXED' && /photos 카테고리·폴더 경로 불일치/.test(v.reason)));
+  assert.ok(report.violations.some((v) => v.project === '1181:FLAT' && /카테고리 폴더 누락/.test(v.reason)));
+  assert.ok(report.violations.some((v) => v.project === '1182:TYPO' && /공식 카테고리가 아님/.test(v.reason)));
+
+  // Legacy nadaun-portfolio.html flat slug paths without category folder stay allowed
+  const legacyHtml = `<script>const PROJECTS = [\n  { id:0, name:'PEPSI', category:'Concert & Festival', year:'2024', cover:'images/portfolio/pepsi-festa/00.webp', photos: imgs('pepsi-festa', 2) }\n];</script>`;
+  const legacyReport = auditProjectsCatalog(legacyHtml, 'nadaun-portfolio.html');
+  assert.equal(legacyReport.violations.length, 0);
+  assert.equal(legacyReport.categoryFolderMismatches.length, 0);
+});
+
+test('assertPhotoPortfolioWebp throws on deploy when category/folder path mismatch is introduced', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'photo-cat-mismatch-guard-'));
+  try {
+    await writeFile(
+      path.join(tmpDir, 'index.html'),
+      `<!doctype html><body><img src="https://media.nadaun.co/photo/nadaun_logo.webp"><script>const PROJECTS = [\n` +
+        `  { id:1179, name:"JULIE", category:"Actor Profile", year:'2022', cover:'images/portfolio/Business Profile/20221022_JULIE/00.webp', photos: imgs("Business Profile/20221022_JULIE", 4) }\n` +
+        `];</script></body>`,
+      'utf8',
+    );
+    await assert.rejects(
+      () => assertPhotoPortfolioWebp(tmpDir),
+      /카테고리·폴더 경로 불일치 \(Actor Profile≠Business Profile\)/,
+    );
+  } finally {
+    await rm(tmpDir, {recursive: true, force: true});
+  }
 });

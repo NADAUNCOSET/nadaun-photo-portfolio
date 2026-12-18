@@ -1,5 +1,10 @@
 # Cloudflare recovery package — nadaun-photo-portfolio
 
+## 현재 상태 — 2026-12-19 (카테고리·폴더 경로 불일치 해소 및 5중 차단 보강)
+
+- `#1179 JULIE`(`Actor Profile`≠`Business Profile`)의 R2 WebP 4장(`00.webp`~`03.webp`)을 기존 `Business Profile/20221022_JULIE/`·NAS 원본을 삭제·이동하지 않고 `photo/portfolio/Actor Profile/20221022_JULIE/`로 비파괴 복사하고 `_folder_category_full.json`·`_photo_worker.py` `UPLOAD_CATEGORY_OVERRIDES`·`index.html`을 일치시켜 라이브 카테고리·폴더 불일치 1건 → **0건**을 달성했다.
+- `cloudflare/webp-guard.mjs`(배포 전 빌드 차단), `cloudflare/photo_webp_r2.py`(수동 R2 업로드 경로·`--category` 검증), `setup_portfolio.py`(공식 카테고리·단일 슬러그 검증), `_claude/jellyfin_proxy/_r2/_photo_cover_guard.py`·`_gen_photo_projects.py`·`_inject_projects.py`(20분 자동 동기화 우선 선택 및 불일치 주입 차단), `_private/operations/r2-photo-audit-20261216/r2_photo_audit.py`(--fail-on-mismatches)와 `../RUNBOOK.md`를 5중 차단 체계로 보강했다.
+
 ## 현재 상태 — 2026-12-18 (R2 WebP 고정 가드·로고 WebP 전환 + 대표 이미지 중복 차단 보강)
 
 - 공개 HTML(`index.html`, `nadaun-portfolio.html`)의 브랜드 로고 `<img>` 14곳을 `images/nadaun_logo.png`(PNG 13.4KB)에서 R2 알파 무손실 WebP `https://media.nadaun.co/photo/nadaun_logo.webp`(2.3KB, -82.4%, `Cache-Control: public, max-age=31536000, immutable`)로 전환했다. 기존 `photo/nadaun_logo.png`는 하위 호환용으로 유지한다.

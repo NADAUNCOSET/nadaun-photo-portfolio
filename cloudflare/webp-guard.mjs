@@ -8,6 +8,22 @@ export const PHOTO_MEDIA_PREFIX = 'https://media.nadaun.co/photo/';
 export const ALLOWED_IMAGE_EXTS = new Set(['.webp', '.avif', '.svg', '.gif']);
 export const MAX_IMAGE_BYTES = 500_000;
 export const DEFAULT_HTML_FILES = ['index.html', 'nadaun-portfolio.html', 'services-guide.html'];
+export const CANONICAL_PHOTO_CATEGORIES = new Set([
+  'Corporate',
+  'Concert & Festival',
+  'External Event',
+  'Lookbook',
+  'Editorial',
+  'Collaboration',
+  'Magazine',
+  'Poster',
+  'Portrait',
+  'COMPANY PROFILE',
+  'Business Profile',
+  'Actor Profile',
+  'Family',
+  'Couple',
+]);
 
 const IMG_TAG_RE = /<img\b[^>]*>/gi;
 const SRC_ATTR_RE = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/i;
@@ -18,6 +34,21 @@ function stripQueryHash(url) {
 
 function normalizeCoverKey(src) {
   return stripQueryHash(src).trim().replace(/^\/+/, '').normalize('NFC').toLowerCase();
+}
+
+export function extractPortfolioFolderCategory(src) {
+  const clean = stripQueryHash(src).trim().normalize('NFC');
+  const marker = 'portfolio/';
+  const idx = clean.indexOf(marker);
+  if (idx === -1) return '';
+  const rel = clean.slice(idx + marker.length).replace(/^\/+/, '');
+  const parts = rel.split('/').filter(Boolean);
+  if (parts.length < 3) return '';
+  try {
+    return decodeURIComponent(parts[0]).normalize('NFC');
+  } catch {
+    return parts[0].normalize('NFC');
+  }
 }
 
 function normalizeEtag(raw) {
@@ -119,6 +150,7 @@ export function auditProjectsCatalog(html, fileName = 'index.html') {
       photoUrls: [],
       duplicateIds: [],
       duplicateCoverPaths: [],
+      categoryFolderMismatches: [],
       violations: [],
     };
   }
@@ -130,10 +162,30 @@ export function auditProjectsCatalog(html, fileName = 'index.html') {
   const seenCovers = new Map();
   const duplicateIds = [];
   const duplicateCoverPaths = [];
+  const categoryFolderMismatches = [];
+  const requireCategorizedPath = fileName === 'index.html';
   let photoCount = 0;
 
   for (const project of projects) {
     const label = `${project?.id ?? '?'}:${project?.name ?? 'unnamed'}`;
+    const category = String(project?.category ?? '').trim().normalize('NFC');
+    if (category && !CANONICAL_PHOTO_CATEGORIES.has(category)) {
+      categoryFolderMismatches.push({
+        id: project?.id ?? null,
+        name: String(project?.name ?? 'unnamed'),
+        category,
+        folderCategory: '',
+        field: 'category',
+        src: category,
+      });
+      violations.push({
+        file: fileName,
+        project: label,
+        src: category,
+        reason: `공식 카테고리가 아님 (${category})`,
+      });
+    }
+
     if (project?.id !== undefined && project?.id !== null) {
       const idKey = String(project.id);
       if (seenIds.has(idKey)) {
@@ -169,6 +221,38 @@ export function auditProjectsCatalog(html, fileName = 'index.html') {
         reason: `프로젝트 cover가 WebP가 아님(${coverExt || '확장자 없음'})`,
       });
     } else {
+      const coverFolderCat = extractPortfolioFolderCategory(cleanCover);
+      if (category && requireCategorizedPath && !coverFolderCat) {
+        categoryFolderMismatches.push({
+          id: project?.id ?? null,
+          name: String(project?.name ?? 'unnamed'),
+          category,
+          folderCategory: '',
+          field: 'cover',
+          src: cleanCover,
+        });
+        violations.push({
+          file: fileName,
+          project: label,
+          src: cover,
+          reason: `카테고리·폴더 경로 불일치 (cover 경로에 카테고리 폴더 누락, 기대: ${category})`,
+        });
+      } else if (category && coverFolderCat && coverFolderCat !== category) {
+        categoryFolderMismatches.push({
+          id: project?.id ?? null,
+          name: String(project?.name ?? 'unnamed'),
+          category,
+          folderCategory: coverFolderCat,
+          field: 'cover',
+          src: cleanCover,
+        });
+        violations.push({
+          file: fileName,
+          project: label,
+          src: cover,
+          reason: `카테고리·폴더 경로 불일치 (${category}≠${coverFolderCat})`,
+        });
+      }
       const coverKey = normalizeCoverKey(cleanCover);
       if (seenCovers.has(coverKey)) {
         const first = seenCovers.get(coverKey);
@@ -186,7 +270,8 @@ export function auditProjectsCatalog(html, fileName = 'index.html') {
       coverEntries.push({
         id: project?.id ?? null,
         name: String(project?.name ?? 'unnamed'),
-        category: String(project?.category ?? ''),
+        category,
+        folderCategory: coverFolderCat,
         cover: cleanCover,
         r2Url: coverR2,
       });
@@ -194,6 +279,7 @@ export function auditProjectsCatalog(html, fileName = 'index.html') {
 
     const photos = Array.isArray(project?.photos) ? project.photos : [];
     photoCount += photos.length;
+    const seenPhotoMismatchCats = new Set();
     for (const item of photos) {
       const src = String(item || '').trim();
       const clean = stripQueryHash(src);
@@ -214,6 +300,40 @@ export function auditProjectsCatalog(html, fileName = 'index.html') {
           reason: `프로젝트 photos 항목이 WebP가 아님(${ext || '확장자 없음'})`,
         });
       } else {
+        const photoFolderCat = extractPortfolioFolderCategory(clean);
+        if (category && requireCategorizedPath && !photoFolderCat && !seenPhotoMismatchCats.has('__MISSING__')) {
+          seenPhotoMismatchCats.add('__MISSING__');
+          categoryFolderMismatches.push({
+            id: project?.id ?? null,
+            name: String(project?.name ?? 'unnamed'),
+            category,
+            folderCategory: '',
+            field: 'photos',
+            src: clean,
+          });
+          violations.push({
+            file: fileName,
+            project: label,
+            src,
+            reason: `photos 카테고리·폴더 경로 불일치 (카테고리 폴더 누락, 기대: ${category})`,
+          });
+        } else if (category && photoFolderCat && photoFolderCat !== category && !seenPhotoMismatchCats.has(photoFolderCat)) {
+          seenPhotoMismatchCats.add(photoFolderCat);
+          categoryFolderMismatches.push({
+            id: project?.id ?? null,
+            name: String(project?.name ?? 'unnamed'),
+            category,
+            folderCategory: photoFolderCat,
+            field: 'photos',
+            src: clean,
+          });
+          violations.push({
+            file: fileName,
+            project: label,
+            src,
+            reason: `photos 카테고리·폴더 경로 불일치 (${category}≠${photoFolderCat})`,
+          });
+        }
         photoUrls.push(r2);
       }
     }
@@ -228,6 +348,7 @@ export function auditProjectsCatalog(html, fileName = 'index.html') {
     photoUrls: [...new Set(photoUrls)],
     duplicateIds,
     duplicateCoverPaths,
+    categoryFolderMismatches,
     violations,
   };
 }
@@ -238,6 +359,7 @@ export async function auditPhotoPortfolio(sourceDir, htmlFiles = DEFAULT_HTML_FI
   const staticR2Urls = new Set();
   const coverUrls = new Set();
   const allPhotoUrls = new Set();
+  const categoryFolderMismatches = [];
   let indexCoverEntries = [];
   let indexProjects = 0;
   let indexPhotos = 0;
@@ -254,7 +376,7 @@ export async function auditPhotoPortfolio(sourceDir, htmlFiles = DEFAULT_HTML_FI
     const imgReport = auditHtmlImages(html, name);
     const catalogReport = name === 'index.html' || name === 'nadaun-portfolio.html'
       ? auditProjectsCatalog(html, name)
-      : {projects: 0, photos: 0, coverUrls: [], coverEntries: [], photoUrls: [], duplicateIds: [], duplicateCoverPaths: [], violations: []};
+      : {projects: 0, photos: 0, coverUrls: [], coverEntries: [], photoUrls: [], duplicateIds: [], duplicateCoverPaths: [], categoryFolderMismatches: [], violations: []};
 
     if (name === 'index.html') {
       indexProjects = catalogReport.projects;
@@ -264,6 +386,7 @@ export async function auditPhotoPortfolio(sourceDir, htmlFiles = DEFAULT_HTML_FI
       for (const u of catalogReport.photoUrls) allPhotoUrls.add(u);
     }
     for (const u of imgReport.r2Urls) staticR2Urls.add(u);
+    categoryFolderMismatches.push(...catalogReport.categoryFolderMismatches);
 
     pages.push({
       file: name,
@@ -272,6 +395,7 @@ export async function auditPhotoPortfolio(sourceDir, htmlFiles = DEFAULT_HTML_FI
       photos: catalogReport.photos,
       duplicateIds: catalogReport.duplicateIds.length,
       duplicateCoverPaths: catalogReport.duplicateCoverPaths.length,
+      categoryFolderMismatches: catalogReport.categoryFolderMismatches.length,
       violations: imgReport.violations.length + catalogReport.violations.length,
     });
     violations.push(...imgReport.violations, ...catalogReport.violations);
@@ -293,6 +417,7 @@ export async function auditPhotoPortfolio(sourceDir, htmlFiles = DEFAULT_HTML_FI
     coverUrls: [...coverUrls],
     coverEntries: indexCoverEntries,
     allPhotoUrls: [...new Set([...staticR2Urls, ...coverUrls, ...allPhotoUrls])],
+    categoryFolderMismatches,
     violations,
     ok: violations.length === 0,
   };
@@ -458,6 +583,8 @@ if (isMain) {
     photos: staticReport.photos,
     staticR2Urls: staticReport.staticR2Urls,
     coverCount: staticReport.coverUrls.length,
+    categoryFolderMismatchCount: staticReport.categoryFolderMismatches.length,
+    categoryFolderMismatches: staticReport.categoryFolderMismatches,
     violations: staticReport.violations,
     live: liveReport
       ? {
