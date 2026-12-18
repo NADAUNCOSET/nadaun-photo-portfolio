@@ -1,10 +1,10 @@
 # Cloudflare recovery package — nadaun-photo-portfolio
 
-## 현재 상태 — 2026-12-18 (R2 WebP 고정 가드·로고 WebP 전환)
+## 현재 상태 — 2026-12-18 (R2 WebP 고정 가드·로고 WebP 전환 + 대표 이미지 중복 차단 보강)
 
 - 공개 HTML(`index.html`, `nadaun-portfolio.html`)의 브랜드 로고 `<img>` 14곳을 `images/nadaun_logo.png`(PNG 13.4KB)에서 R2 알파 무손실 WebP `https://media.nadaun.co/photo/nadaun_logo.webp`(2.3KB, -82.4%, `Cache-Control: public, max-age=31536000, immutable`)로 전환했다. 기존 `photo/nadaun_logo.png`는 하위 호환용으로 유지한다.
-- `cloudflare/webp-guard.mjs`를 `cloudflare/prepare-assets.mjs`에 연결해, 배포 전 빌드 단계에서 공개 HTML `<img>` 및 전체 `PROJECTS`(349개 프로젝트 `cover`·`photos`)에 비-WebP 또는 비-R2 경로가 1건이라도 있으면 배포를 즉시 차단한다.
-- R2 불변 WebP 업로드 도구 `cloudflare/photo_webp_r2.py`, 단위·회귀 테스트 `cloudflare/webp-guard.test.mjs`, 운영 플레이북 `../RUNBOOK.md`를 추가했고, 전수 점검 도구 `_private/operations/r2-photo-audit-20261216/r2_photo_audit.py`의 큰따옴표/`${src}` 프로젝트 누락 버그를 수정했다.
+- `cloudflare/webp-guard.mjs`를 `cloudflare/prepare-assets.mjs`에 연결해, 배포 전 빌드 단계에서 공개 HTML `<img>` 및 전체 `PROJECTS`(349개 프로젝트 `cover`·`photos`)에 비-WebP·비-R2 경로·프로젝트 ID 중복·대표 이미지 경로 중복이 1건이라도 있으면 배포를 즉시 차단한다. `--live` 실행 시 R2 HEAD `ETag` 기반 대표 이미지 바이너리 중복도 전수 검출한다.
+- R2 불변 WebP 업로드 도구 `cloudflare/photo_webp_r2.py`(배치 내 중복·기존 라이브 표지 ETag 충돌 사전 차단 포함), 로컬 압축·셋업 도구(`compress_photos.py`, `setup_portfolio.py`) 중복 차단, 단위·회귀 테스트(`cloudflare/webp-guard.test.mjs`, `cloudflare/test_photo_webp_r2.py`), 20분 자동 동기화 중복 차단(`_claude/jellyfin_proxy/_r2/_photo_cover_guard.py`, `_photo_once.py`, `_gen_photo_projects.py`, `_inject_projects.py`), 전수 점검기(`_private/operations/r2-photo-audit-20261216/r2_photo_audit.py` ETag 중복 리포트)와 운영 플레이북 `../RUNBOOK.md`를 보강했다.
 
 ## 현재 상태 — 2026-12-07
 

@@ -10,6 +10,7 @@ import {
   auditLiveUrls,
   auditPhotoPortfolio,
   auditProjectsCatalog,
+  findLiveCoverDuplicates,
 } from './webp-guard.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -105,4 +106,92 @@ test('auditLiveUrls catches non-WebP Content-Type, missing Cache-Control, >500KB
   assert.ok(bad.problems.some((p) => p.includes('Content-Type=image/jpeg')));
   assert.ok(bad.problems.some((p) => p.includes('Cache-Control=no-store')));
   assert.ok(bad.problems.some((p) => /^size=\d+KB>\d+KB$/.test(p)));
+});
+
+test('auditProjectsCatalog blocks duplicate project IDs and duplicate cover paths across Unicode/query forms', () => {
+  const nfdCover = 'images/portfolio/Family/20250301_김성기/00.webp'.normalize('NFD');
+  const html = `
+<script>
+const PROJECTS = [
+  { id:1008, name:'KSG', category:'Family', year:'2024', cover:'images/portfolio/Family/20250301_김성기/00.webp', photos: imgs('Family/20250301_김성기', 1) },
+  { id:1019, name:'KSG-DUP', category:'Family', year:'2025', cover:'${nfdCover}?v=2', photos: imgs('Family/20250301_김성기', 1) },
+  { id:1008, name:'ID-DUP', category:'Portrait', year:'2025', cover:'images/portfolio/Portrait/a/00.webp', photos: imgs('Portrait/a', 1) }
+];
+</script>`;
+  const report = auditProjectsCatalog(html, 'index.html');
+  assert.equal(report.duplicateCoverPaths.length, 1);
+  assert.equal(report.duplicateIds.length, 1);
+  assert.equal(report.violations.length, 2);
+  assert.match(report.violations[0].reason, /cover 경로 중복/);
+  assert.match(report.violations[1].reason, /프로젝트 ID 중복/);
+});
+
+test('assertPhotoPortfolioWebp throws on deploy when duplicate cover path is introduced', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'photo-cover-dup-guard-'));
+  try {
+    await writeFile(
+      path.join(tmpDir, 'index.html'),
+      `<!doctype html><body><img src="https://media.nadaun.co/photo/nadaun_logo.webp"><script>const PROJECTS = [\n` +
+        `  { id:1, name:'A', category:'Family', cover:'images/portfolio/Family/a/00.webp', photos: imgs('Family/a', 1) },\n` +
+        `  { id:2, name:'B', category:'Family', cover:'images/portfolio/Family/a/00.webp', photos: imgs('Family/a', 1) }\n` +
+        `];</script></body>`,
+      'utf8',
+    );
+    await assert.rejects(
+      () => assertPhotoPortfolioWebp(tmpDir),
+      /cover 경로 중복/,
+    );
+  } finally {
+    await rm(tmpDir, {recursive: true, force: true});
+  }
+});
+
+test('findLiveCoverDuplicates detects identical R2 ETag across distinct cover URLs', async () => {
+  const urlA = 'https://media.nadaun.co/photo/portfolio/Family/20240301_a/00.webp';
+  const urlB = 'https://media.nadaun.co/photo/portfolio/Family/20250301_b/00.webp';
+  const urlC = 'https://media.nadaun.co/photo/portfolio/Family/20260301_c/00.webp';
+  const fakeResponses = {
+    [urlA]: new Response(null, {
+      status: 200,
+      headers: {
+        'Content-Type': 'image/webp',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        'Content-Length': '25962',
+        ETag: '"800d66caf44e7d5ffeaf3708ebffa4bf"',
+      },
+    }),
+    [urlB]: new Response(null, {
+      status: 200,
+      headers: {
+        'Content-Type': 'image/webp',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        'Content-Length': '25962',
+        ETag: 'W/"800D66CAF44E7D5FFEAF3708EBFFA4BF"',
+      },
+    }),
+    [urlC]: new Response(null, {
+      status: 200,
+      headers: {
+        'Content-Type': 'image/webp',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        'Content-Length': '31000',
+        ETag: '"11111111111111111111111111111111"',
+      },
+    }),
+  };
+  const live = await auditLiveUrls([urlA, urlB, urlC], {
+    fetcher: async (url) => fakeResponses[url],
+  });
+  assert.equal(live.ok, true);
+  const dups = findLiveCoverDuplicates(live.results, [
+    {id: 1008, name: 'KSG', category: 'Family', cover: 'images/portfolio/Family/20240301_a/00.webp', r2Url: urlA},
+    {id: 1019, name: 'KSG', category: 'Family', cover: 'images/portfolio/Family/20250301_b/00.webp', r2Url: urlB},
+    {id: 1020, name: 'OTHER', category: 'Family', cover: 'images/portfolio/Family/20260301_c/00.webp', r2Url: urlC},
+  ]);
+  assert.equal(dups.length, 1);
+  assert.equal(dups[0].count, 2);
+  assert.deepEqual(
+    dups[0].projects.map((p) => p.id),
+    [1008, 1019],
+  );
 });

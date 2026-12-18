@@ -16,6 +16,18 @@ function stripQueryHash(url) {
   return String(url || '').split('#')[0].split('?')[0];
 }
 
+function normalizeCoverKey(src) {
+  return stripQueryHash(src).trim().replace(/^\/+/, '').normalize('NFC').toLowerCase();
+}
+
+function normalizeEtag(raw) {
+  return String(raw || '')
+    .trim()
+    .replace(/^W\//i, '')
+    .replace(/^"+|"+$/g, '')
+    .toLowerCase();
+}
+
 function encodeR2Path(relPath) {
   return relPath
     .split('/')
@@ -98,15 +110,46 @@ export function parseProjectsFromHtml(html) {
 export function auditProjectsCatalog(html, fileName = 'index.html') {
   const projects = parseProjectsFromHtml(html);
   if (!Array.isArray(projects)) {
-    return {file: fileName, projects: 0, photos: 0, coverUrls: [], photoUrls: [], violations: []};
+    return {
+      file: fileName,
+      projects: 0,
+      photos: 0,
+      coverUrls: [],
+      coverEntries: [],
+      photoUrls: [],
+      duplicateIds: [],
+      duplicateCoverPaths: [],
+      violations: [],
+    };
   }
   const violations = [];
   const coverUrls = [];
+  const coverEntries = [];
   const photoUrls = [];
+  const seenIds = new Map();
+  const seenCovers = new Map();
+  const duplicateIds = [];
+  const duplicateCoverPaths = [];
   let photoCount = 0;
 
   for (const project of projects) {
     const label = `${project?.id ?? '?'}:${project?.name ?? 'unnamed'}`;
+    if (project?.id !== undefined && project?.id !== null) {
+      const idKey = String(project.id);
+      if (seenIds.has(idKey)) {
+        const first = seenIds.get(idKey);
+        duplicateIds.push({id: project.id, first, duplicate: label});
+        violations.push({
+          file: fileName,
+          project: label,
+          src: `id:${project.id}`,
+          reason: `프로젝트 ID 중복 (${first} ↔ ${label})`,
+        });
+      } else {
+        seenIds.set(idKey, label);
+      }
+    }
+
     const cover = String(project?.cover || '').trim();
     const cleanCover = stripQueryHash(cover);
     const coverExt = path.posix.extname(cleanCover).toLowerCase();
@@ -126,7 +169,27 @@ export function auditProjectsCatalog(html, fileName = 'index.html') {
         reason: `프로젝트 cover가 WebP가 아님(${coverExt || '확장자 없음'})`,
       });
     } else {
+      const coverKey = normalizeCoverKey(cleanCover);
+      if (seenCovers.has(coverKey)) {
+        const first = seenCovers.get(coverKey);
+        duplicateCoverPaths.push({cover: cleanCover, first: first.label, duplicate: label});
+        violations.push({
+          file: fileName,
+          project: label,
+          src: cover,
+          reason: `프로젝트 cover 경로 중복 (${first.label} ↔ ${label})`,
+        });
+      } else {
+        seenCovers.set(coverKey, {label, src: cleanCover});
+      }
       coverUrls.push(coverR2);
+      coverEntries.push({
+        id: project?.id ?? null,
+        name: String(project?.name ?? 'unnamed'),
+        category: String(project?.category ?? ''),
+        cover: cleanCover,
+        r2Url: coverR2,
+      });
     }
 
     const photos = Array.isArray(project?.photos) ? project.photos : [];
@@ -161,7 +224,10 @@ export function auditProjectsCatalog(html, fileName = 'index.html') {
     projects: projects.length,
     photos: photoCount,
     coverUrls: [...new Set(coverUrls)],
+    coverEntries,
     photoUrls: [...new Set(photoUrls)],
+    duplicateIds,
+    duplicateCoverPaths,
     violations,
   };
 }
@@ -172,6 +238,7 @@ export async function auditPhotoPortfolio(sourceDir, htmlFiles = DEFAULT_HTML_FI
   const staticR2Urls = new Set();
   const coverUrls = new Set();
   const allPhotoUrls = new Set();
+  let indexCoverEntries = [];
   let indexProjects = 0;
   let indexPhotos = 0;
 
@@ -187,11 +254,12 @@ export async function auditPhotoPortfolio(sourceDir, htmlFiles = DEFAULT_HTML_FI
     const imgReport = auditHtmlImages(html, name);
     const catalogReport = name === 'index.html' || name === 'nadaun-portfolio.html'
       ? auditProjectsCatalog(html, name)
-      : {projects: 0, photos: 0, coverUrls: [], photoUrls: [], violations: []};
+      : {projects: 0, photos: 0, coverUrls: [], coverEntries: [], photoUrls: [], duplicateIds: [], duplicateCoverPaths: [], violations: []};
 
     if (name === 'index.html') {
       indexProjects = catalogReport.projects;
       indexPhotos = catalogReport.photos;
+      indexCoverEntries = catalogReport.coverEntries;
       for (const u of catalogReport.coverUrls) coverUrls.add(u);
       for (const u of catalogReport.photoUrls) allPhotoUrls.add(u);
     }
@@ -202,6 +270,8 @@ export async function auditPhotoPortfolio(sourceDir, htmlFiles = DEFAULT_HTML_FI
       imgTags: imgReport.total,
       projects: catalogReport.projects,
       photos: catalogReport.photos,
+      duplicateIds: catalogReport.duplicateIds.length,
+      duplicateCoverPaths: catalogReport.duplicateCoverPaths.length,
       violations: imgReport.violations.length + catalogReport.violations.length,
     });
     violations.push(...imgReport.violations, ...catalogReport.violations);
@@ -221,6 +291,7 @@ export async function auditPhotoPortfolio(sourceDir, htmlFiles = DEFAULT_HTML_FI
     photos: indexPhotos,
     staticR2Urls: [...staticR2Urls],
     coverUrls: [...coverUrls],
+    coverEntries: indexCoverEntries,
     allPhotoUrls: [...new Set([...staticR2Urls, ...coverUrls, ...allPhotoUrls])],
     violations,
     ok: violations.length === 0,
@@ -276,6 +347,7 @@ export async function auditLiveUrls(
         const res = await headWithRetry(url, fetcher);
         const contentType = (res.headers.get('content-type') || '').toLowerCase();
         const cacheControl = (res.headers.get('cache-control') || '').toLowerCase();
+        const etag = normalizeEtag(res.headers.get('etag') || '');
         const bytes = Number.parseInt(res.headers.get('content-length') || '0', 10) || 0;
         const problems = [];
         if (res.status !== 200) problems.push(`HTTP ${res.status}`);
@@ -288,13 +360,14 @@ export async function auditLiveUrls(
         if (bytes > maxBytes) {
           problems.push(`size=${Math.round(bytes / 1024)}KB>${Math.round(maxBytes / 1024)}KB`);
         }
-        results[idx] = {url, status: res.status, contentType, cacheControl, bytes, problems};
+        results[idx] = {url, status: res.status, contentType, cacheControl, etag, bytes, problems};
       } catch (error) {
         results[idx] = {
           url,
           status: 0,
           contentType: '',
           cacheControl: '',
+          etag: '',
           bytes: 0,
           problems: [String(error?.message || error)],
         };
@@ -315,6 +388,46 @@ export async function auditLiveUrls(
   };
 }
 
+export function findLiveCoverDuplicates(results, coverEntries = []) {
+  const byUrl = new Map(results.map((r) => [stripQueryHash(r.url), r]));
+  const byEtag = new Map();
+
+  if (Array.isArray(coverEntries) && coverEntries.length > 0) {
+    for (const entry of coverEntries) {
+      const info = byUrl.get(stripQueryHash(entry.r2Url));
+      if (!info || info.status !== 200 || !info.etag) continue;
+      if (!byEtag.has(info.etag)) byEtag.set(info.etag, []);
+      byEtag.get(info.etag).push({
+        id: entry.id,
+        name: entry.name,
+        category: entry.category,
+        cover: entry.cover,
+        url: info.url,
+        bytes: info.bytes,
+      });
+    }
+  } else {
+    for (const info of results) {
+      if (!info || info.status !== 200 || !info.etag) continue;
+      if (!byEtag.has(info.etag)) byEtag.set(info.etag, []);
+      byEtag.get(info.etag).push({url: info.url, bytes: info.bytes});
+    }
+  }
+
+  const groups = [];
+  for (const [etag, items] of byEtag.entries()) {
+    if (items.length > 1) {
+      groups.push({
+        etag,
+        bytes: items[0].bytes || 0,
+        count: items.length,
+        projects: items,
+      });
+    }
+  }
+  return groups;
+}
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const args = new Set(process.argv.slice(2));
@@ -324,14 +437,17 @@ if (isMain) {
     : path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const live = args.has('--live');
   const allPhotos = args.has('--all-photos');
+  const failOnCoverDups = args.has('--fail-on-cover-dups');
 
   const staticReport = await auditPhotoPortfolio(sourceDir);
   let liveReport = null;
+  let liveCoverDups = [];
   if (live) {
     const targets = allPhotos
       ? staticReport.allPhotoUrls
       : [...new Set([...staticReport.staticR2Urls, ...staticReport.coverUrls])];
     liveReport = await auditLiveUrls(targets);
+    liveCoverDups = findLiveCoverDuplicates(liveReport.results, staticReport.coverEntries);
   }
 
   const summary = {
@@ -347,15 +463,17 @@ if (isMain) {
       ? {
           scope: allPhotos ? 'all-photos' : 'static-and-covers',
           checked: liveReport.checked,
-          ok: liveReport.ok,
+          ok: liveReport.ok && (!failOnCoverDups || liveCoverDups.length === 0),
           failedCount: liveReport.failedCount,
+          etagDuplicateCount: liveCoverDups.length,
+          etagDuplicates: liveCoverDups,
           maxKb: liveReport.maxKb,
           failed: liveReport.failed.slice(0, 30),
         }
       : null,
   };
   console.log(JSON.stringify(summary, null, 2));
-  if (!staticReport.ok || (liveReport && !liveReport.ok)) {
+  if (!staticReport.ok || (liveReport && (!liveReport.ok || (failOnCoverDups && liveCoverDups.length > 0)))) {
     process.exitCode = 1;
   }
 }

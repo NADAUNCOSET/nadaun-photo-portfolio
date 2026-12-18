@@ -9,6 +9,7 @@ NADAUN 포트폴리오 이미지 웹 압축 스크립트 (WebP 전용)
 - 원본 파일 유지, 출력 폴더에 .webp로만 저장
 """
 
+import hashlib
 import io
 import os
 import sys
@@ -41,6 +42,14 @@ def _to_srgb(img: Image.Image) -> Image.Image:
     return img.convert(target_mode)
 
 
+def deterministic_srgb_icc() -> bytes:
+    """Return a deterministic sRGB ICC profile (zeroes LittleCMS wall-clock header timestamp)."""
+    raw = bytearray(ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes())
+    if len(raw) >= 36:
+        raw[24:36] = b"\x00" * 12
+    return bytes(raw)
+
+
 def compress(src: Path, dst: Path):
     if dst.suffix.lower() != ".webp":
         dst = dst.with_suffix(".webp")
@@ -48,7 +57,7 @@ def compress(src: Path, dst: Path):
     with Image.open(src) as opened:
         img = _to_srgb(opened)
 
-    srgb_icc = ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes()
+    srgb_icc = deterministic_srgb_icc()
 
     # 긴 변 1000px 초과 시 비율 유지 리사이즈 (가로·세로 모두 대응)
     if max(img.width, img.height) > MAX_EDGE:
@@ -83,14 +92,32 @@ def compress(src: Path, dst: Path):
     return new_kb
 
 
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def find_duplicate_files(files: list[Path]) -> list[list[Path]]:
+    by_sha: dict[str, list[Path]] = {}
+    for fp in files:
+        by_sha.setdefault(sha256_file(fp), []).append(fp)
+    return [group for group in by_sha.values() if len(group) > 1]
+
+
 def main():
-    if len(sys.argv) < 2:
-        print("사용법: python3 -B compress_photos.py <입력폴더> [출력폴더]")
+    argv = sys.argv[1:]
+    allow_duplicates = "--allow-duplicates" in argv
+    positional = [a for a in argv if a != "--allow-duplicates"]
+    if len(positional) < 1:
+        print("사용법: python3 -B compress_photos.py <입력폴더> [출력폴더] [--allow-duplicates]")
         print("예시:   python3 -B compress_photos.py ./원본사진 ./images/portfolio/pepsi-festa")
         sys.exit(1)
 
-    src_dir = Path(sys.argv[1]).expanduser().resolve()
-    dst_dir = Path(sys.argv[2]).expanduser().resolve() if len(sys.argv) > 2 else src_dir.parent / (src_dir.name + "_web")
+    src_dir = Path(positional[0]).expanduser().resolve()
+    dst_dir = Path(positional[1]).expanduser().resolve() if len(positional) > 1 else src_dir.parent / (src_dir.name + "_web")
 
     if not src_dir.exists():
         print(f"❌ 입력 폴더 없음: {src_dir}")
@@ -100,6 +127,14 @@ def main():
     if not files:
         print(f"❌ 이미지 파일 없음: {src_dir}")
         sys.exit(1)
+
+    dup_groups = find_duplicate_files(files)
+    if dup_groups and not allow_duplicates:
+        print(f"❌ 입력 폴더 내 바이너리 중복 파일 {len(dup_groups)}쌍 감지 — 변환 중단:")
+        for grp in dup_groups[:10]:
+            print("   - " + " ↔ ".join(str(p.relative_to(src_dir)) for p in grp))
+        print("   중복 파일을 정리한 뒤 다시 실행하세요 (예외 허용 시 --allow-duplicates).")
+        sys.exit(2)
 
     print(f"\n📁 입력: {src_dir}")
     print(f"📁 출력: {dst_dir}")

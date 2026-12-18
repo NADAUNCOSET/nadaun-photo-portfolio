@@ -22,22 +22,37 @@
      `python3 -B cloudflare/photo_webp_r2.py --file images/nadaun_logo.png --r2-key photo/nadaun_logo.webp --lossless --max-edge 4096 --local-out images/nadaun_logo.webp --upload`
    - 로컬 압축 보조 도구 `compress_photos.py` 및 `setup_portfolio.py`도 긴 변 1000px·sRGB·EXIF 정방향·500KB 상한·`.webp` 전용으로 통일되어 있으며 `.jpg` 경로를 생성하지 않는다.
 
-## 3. 자동 배포 차단 가드 (`cloudflare/webp-guard.mjs`)
+## 3. 자동 배포 차단 가드 및 대표 이미지 중복 방지 체계 (`cloudflare/webp-guard.mjs`)
 
 - `cloudflare/prepare-assets.mjs`(빌드·`wrangler deploy` 시 자동 실행)가 실행 시작 시 `assertPhotoPortfolioWebp()`를 호출한다.
 - 아래 위반이 **1건이라도** 있으면 `cloudflare/public` 스테이징과 배포를 즉시 중단한다.
   - 공개 HTML(`index.html`, `nadaun-portfolio.html`, `services-guide.html`)에 `.png`/`.jpg` 등 비-WebP `<img src>` 또는 비-R2 외부 이미지가 포함된 경우
   - `PROJECTS` 배열(작은따옴표·큰따옴표·`imgs()`·`imgsSpread()` 전체)에 `.webp`가 아닌 `cover` 또는 `photos`가 포함된 경우
+  - `PROJECTS` 배열에 **프로젝트 ID 중복** 또는 **대표 이미지(`cover`) 경로 중복**(NFC/NFD·`?v=` 쿼리 정규화 기준)이 포함된 경우
+- **대표 이미지 바이너리 중복 5중 차단 (2026-12-18 보강)**:
+  1. **로컬 압축·셋업(`compress_photos.py`, `setup_portfolio.py`)**: 입력 폴더 내 바이너리 중복 파일과 기존 로컬 프로젝트 표지(`00.webp`) 중복을 변환 단계에서 차단한다.
+  2. **수동 R2 업로드(`cloudflare/photo_webp_r2.py`)**: 인코딩된 WebP의 MD5(단일 업로드 R2 ETag)를 계산해 배치 내 중복 및 `index.html` 기존 라이브 대표 이미지 ETag와의 충돌을 업로드 전에 차단한다(`--check-existing-covers`로 dry-run 사전 검증 가능).
+  3. **20분 자동 동기화(`_claude/jellyfin_proxy/_r2/_photo_worker.py`, `_photo_once.py`, `_gen_photo_projects.py`, `_inject_projects.py`, `_photo_cover_guard.py`)**:
+     - `_photo_worker.py` + `_photo_once.py`: 원본 SHA-256 중복뿐 아니라 인코딩된 신규 표지(`00.webp`)의 MD5가 기존 R2 표지(`00.webp` 및 `index.html`에 게시된 비-`00.webp` 표지 7건 포함 전체 349건) ETag 또는 같은 회차 신규 표지와 일치하면 R2 업로드를 차단한다.
+     - `_gen_photo_projects.py`: `list_objects_v2` 응답의 R2 `ETag`를 재사용해, 이미 게시된 표지와 바이너리 중복인 **신규 카드** 생성을 차단한다(기존 큐레이션 카드 및 의도적 `POSTERS` 교차게시는 보존).
+     - `_inject_projects.py`: 병합 결과에 신규 대표 이미지 경로 중복이 생기면 `index.html`을 수정하지 않고 중단(exit 2)한다.
+  4. **라이브 ETag 점검(`cloudflare/webp-guard.mjs --live`, `_private/operations/r2-photo-audit-20261216/r2_photo_audit.py --covers-only`)**: 전 프로젝트 표지 R2 HEAD 응답의 `ETag`를 수집해 바이너리 중복 쌍(`etagDuplicates` / `cover_etag_dups`)을 리포트한다(`--fail-on-cover-dups` / `--fail-on-dups`로 즉시 실패 처리 가능).
+  5. **기존 중복 쌍 안전 정리 절차(원본·R2 임의 삭제 금지)**:
+     - 연도 오기 등으로 과거에 이미 게시된 중복 쌍이 발견되면 NAS 원본·R2 파일을 임의로 지우지 않고, 먼저 양쪽 원본의 파일 크기·EXIF 촬영/내보내기 일시(`DateTime`)를 대조한다.
+     - 대표님 확인 후 중복 항목만 `_claude/jellyfin_proxy/_r2/_photo_tombstones.json`과 `_gen_photo_projects.py` `EXCLUDE`에 등록하고 `index.html` 노출 카드만 정리한다.
+     - 2026-12-18 확인된 기존 잔존 1쌍(`Family/20240301_김성기/00.webp` ↔ `Family/20250301_김성기/00.webp`): 양쪽 원본 `A2.jpg`(127,793B) 완전 동일, Capture One EXIF `DateTime=2025:03:03 14:00:03` 확인(2025년본이 원본 연도, 2024년 카드는 연도 오기 중복 후보).
 
 ## 4. 배포 전후 필수 검증 절차
 
-1. **스테이징 + WebP 차단 가드 확인**:
+1. **스테이징 + WebP·표지 중복 차단 가드 확인**:
    ```bash
    node cloudflare/prepare-assets.mjs
    ```
-2. **단위·회귀 테스트 전원 통과 확인 (55건)**:
+2. **단위·회귀 테스트 전원 통과 확인 (Node 58건 + Python 26건)**:
    ```bash
    node --test cloudflare/webp-guard.test.mjs cloudflare/worker.test.mjs cloudflare/asset-delivery.test.mjs cloudflare/adsense.test.mjs cloudflare/contact-origin.test.mjs cloudflare/photo-cache-version.test.mjs
+   python3 -B -m unittest discover -s cloudflare -p "test_*.py" -v
+   (cd /Volumes/NADAUNPROJECT/_claude/jellyfin_proxy/_r2 && python3 -B -m unittest test_photo_cover_dedup test_inject_projects test_photo_listing test_photo_encode test_media_report_and_brands -v)
    ```
 3. **GitHub 커밋·push 후 Cloudflare 실배포**:
    - 작성자 계정 `NADAUNCOSET`으로 변경분만 커밋·push(Windows CRLF-only 파일과 `_private/`·`dry-run/` 제외).
@@ -46,11 +61,11 @@
      WRANGLER_LOG_PATH=cloudflare/logs wrangler deploy --config wrangler.jsonc --keep-vars
      ```
 4. **배포 후 라이브 R2 전수 점검**:
-   - 로고 + 전체 프로젝트 표지 R2 HEAD 검증:
+   - 로고 + 전체 프로젝트 표지 R2 HEAD 및 ETag 바이너리 중복 검증:
      ```bash
-     node cloudflare/webp-guard.mjs --live
+     node cloudflare/webp-guard.mjs --live --fail-on-cover-dups
      ```
-   - 전체 프로젝트(작은따옴표·큰따옴표 모두 포함) 전수 R2 HEAD 점검 리포트:
+   - 전체 프로젝트(작은따옴표·큰따옴표 모두 포함) 전수 R2 HEAD + 표지 중복 점검 리포트:
      ```bash
      python3 -B _private/operations/r2-photo-audit-20261216/r2_photo_audit.py --covers-only
      ```
@@ -59,4 +74,4 @@
      ```bash
      python3 -B -c "import sys; sys.path.insert(0, '/Volumes/NADAUNPROJECT/_claude/scripts/staff_board'); import production_lines as pl; s = next(x for x in pl.SITES if x['id']=='site_photo'); print(pl.check_site(s))"
      ```
-     `problems: []`, `warn: []`, `images.non_webp: 0`, `images.no_cache: 0`, `images.big: 0` 확인 후 완료로 기록한다.
+     `problems: []`, `warn: []`, `images.non_webp: 0`, `images.no_cache: 0`, `images.big: 0`, `photo_covers.etag_dup_groups: []` 확인 후 완료로 기록한다.
