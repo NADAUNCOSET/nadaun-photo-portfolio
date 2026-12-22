@@ -32,7 +32,9 @@ test('static files bypass Worker while home, API and dynamic metadata retain Wor
 
 test('asset-first responses retain the original security headers and audited non-public control file',async()=>{
  const raw=await readFile(path.join(here,'public/_headers'));
- const expected='/*\n'+Object.entries(headers).map(([key,value])=>'  '+key+': '+value).join('\n')+'\n';
+ const images=publicPaths.filter(p=>/\.(png|jpe?g|webp|svg|ico|gif|avif)$/i.test(p));
+ const expected='/*\n'+Object.entries(headers).map(([key,value])=>'  '+key+': '+value).join('\n')+'\n'+images.map(p=>p+'\n  Cache-Control: public, max-age=86400\n').join('');
+ assert.ok(images.length&&images.includes('/favicon.ico'),'Every published image needs a browser-cache rule');
  assert.equal(raw.toString(),expected);
  assert.deepEqual(proof.securityHeaders,headers);
  assert.ok(proof.assetControlFiles.some(x=>x.path==='/_headers'&&x.sha256===sha(raw)&&x.bytes===raw.length&&x.servedAsAsset===false));

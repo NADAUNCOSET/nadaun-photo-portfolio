@@ -18,7 +18,9 @@ for(const item of await readdir(source,{withFileTypes:true})){
 if(!records.some(x=>x.path==='/index.html'))throw Error('Missing public index');
 const manifestRoutes=site==='nadaun-agency-portfolio'?{'/agency-manifest.json':'https://media.nadaun.co/agency/manifest.json'}:site==='nadaun-video-portfolio'?{'/video-manifest.json':'https://media.nadaun.co/video/manifest.json'}:{};
 const securityHeaders={'X-Content-Type-Options':'nosniff','X-Frame-Options':'SAMEORIGIN','Referrer-Policy':'no-referrer','Strict-Transport-Security':'max-age=31536000'};
-const headersBody='/*\n'+Object.entries(securityHeaders).map(([key,value])=>'  '+key+': '+value).join('\n')+'\n';
+// Without a rule Cloudflare serves images with max-age=0. Fixed names get one day so a replaced logo still reaches visitors.
+const imageCacheRules=records.filter(record=>/\.(png|jpe?g|webp|svg|ico|gif|avif)$/i.test(record.path)).map(record=>record.path+'\n  Cache-Control: public, max-age=86400\n').join('');
+const headersBody='/*\n'+Object.entries(securityHeaders).map(([key,value])=>'  '+key+': '+value).join('\n')+'\n'+imageCacheRules;
 await writeFile(path.join(publicDir,'_headers'),headersBody);
 const assetControlFiles=[{path:'/_headers',bytes:Buffer.byteLength(headersBody),sha256:createHash('sha256').update(headersBody).digest('hex'),servedAsAsset:false}];
 const workerFirstPaths=JSON.parse(await readFile(path.join(root,'wrangler.jsonc'),'utf8')).assets.run_worker_first;
