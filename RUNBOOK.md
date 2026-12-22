@@ -87,3 +87,24 @@
      python3 -B -c "import sys; sys.path.insert(0, '/Volumes/NADAUNPROJECT/_claude/scripts/staff_board'); import production_lines as pl; s = next(x for x in pl.SITES if x['id']=='site_photo'); print(pl.check_site(s))"
      ```
      `problems: []`, `images.non_webp: 0`, `images.no_cache: 0`, `images.big: 0`, `photo_covers.category_folder_mismatches: []` 확인 후 완료로 기록한다.
+
+## 5. 이미 게시된 사진을 교체하는 절차 (2026-12-23 확정)
+
+사진은 최초 1회만 올라가고 `media.nadaun.co`는 1년 `immutable` 캐시라, **R2 바이트만 덮어쓰면 화면은 그대로다.**
+전체 캐시 비우기나 새 파일명·카드 이동은 필요 없다 — **그 카드의 이미지 주소 `?v=`만 올리면 해당 카드만 다시 받아간다.**
+
+1. **승인**: 게시물 교체는 외부 게시다. 팀장 승인 없이 올리지 않는다.
+2. **3자 대조**(올리기 전 필수): NAS 원본 · 현재 R2 파일 · 수정본을 색 프로파일과 영역 평균 Lab까지 나란히 비교해
+   **원본 대비 라이브만 틀어졌고 수정본이 원본과 맞을 때만** 진행한다. 의도한 보정과 구분이 안 되면 올리지 말고 비교 이미지를 팀장에게 보낸다.
+3. **되돌릴 수 있게**: 덮어쓰기 전 현재 R2 바이트를 작업 폴더에 보관한다(R2는 덮어쓰면 옛 바이트가 사라진다).
+4. **업로드**: 같은 키에 `ContentType='image/webp'`, `CacheControl='public, max-age=31536000, immutable'`로 put 한다.
+   (`IfNoneMatch='*'`는 신규 전용이므로 교체에는 쓰지 않는다.) 업로드 후 `head_object`의 ETag가 새 파일 MD5와 같은지 확인한다.
+5. **캐시 가르기**: `index.html`에서 그 카드의 `cover`와 `photos`에 같은 `?v=<날짜>`를 붙인다.
+   `photos`는 선례대로 `imgs("<폴더>", N).map(src => \`${src}?v=<날짜>\`)` 형태를 쓴다(`webp-guard.mjs`가 `?v=`를 정규화하므로 표지 중복 판정은 그대로 동작한다).
+6. **배포·확인**: 4절의 가드·테스트·배포를 그대로 거친 뒤, `?v=` 붙인 주소로 받은 바이트의 ETag가 새 파일과 같은지 확인한다.
+   (Windows에서 `wrangler`는 UNC 경로에서 실행되지 않는다. `cmd /c 'pushd \\Nadaunproject\nadaunproject\_Site\nadaun-photo-portfolio && npx wrangler deploy ... & popd'`로 임시 드라이브를 붙여 실행한다.)
+7. **전역 스위치**: 워커 변수 `PHOTO_CACHE_VERSION`(현재 `20261102-webp-v1`)은 전 사진 주소에 `_r2v`를 붙인다.
+   올리면 7,364장이 한꺼번에 다시 받아가므로 **전체를 갈아야 할 때만** 쓴다.
+
+색 때문에 교체가 필요한 사진을 찾고 수정본을 만드는 도구는 `_claude/jellyfin_proxy/_r2/_photo_live_color_audit.py`이며,
+기록은 같은 폴더의 `photo_live_color_<날짜>.md`에 남긴다.
