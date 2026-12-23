@@ -101,7 +101,11 @@
    (`IfNoneMatch='*'`는 신규 전용이므로 교체에는 쓰지 않는다.) 업로드 후 `head_object`의 ETag가 새 파일 MD5와 같은지 확인한다.
 5. **캐시 가르기**: `index.html`에서 그 카드의 `cover`와 `photos`에 같은 `?v=<날짜>`를 붙인다.
    `photos`는 선례대로 `imgs("<폴더>", N).map(src => \`${src}?v=<날짜>\`)` 형태를 쓴다(`webp-guard.mjs`가 `?v=`를 정규화하므로 표지 중복 판정은 그대로 동작한다).
-6. **배포·확인**: 4절의 가드·테스트·배포를 그대로 거친 뒤, `?v=` 붙인 주소로 받은 바이트의 ETag가 새 파일과 같은지 확인한다.
+   **생성 카드(번호 1000 이상)는 `_claude/jellyfin_proxy/_r2/_gen_photo_projects.py`의 `CACHE_VERSIONS`에도 `"<폴더>": "<날짜>"`를 적는다.**
+   여기가 정본이고, 적으면 다음 20분 사이클이 `index.html` 반영·배포까지 한다. 2026-12-23 fflow는 `index.html`에만 적어
+   15분 뒤 자동 병합이 지웠다. 2026-12-24부터 `_inject_projects.py`가 빠진 `?v=`를 이어 주고
+   `[사진 주소 버전 유지] id:…`를 남기지만 안전장치일 뿐이다.
+6. **배포·확인**: 자동 사이클이 한 번 더 돈 뒤에도 `?v=`가 남아 있는지까지 본다. 4절의 가드·테스트·배포를 그대로 거친 뒤, `?v=` 붙인 주소로 받은 바이트의 ETag가 새 파일과 같은지 확인한다.
    (Windows에서 `wrangler`는 UNC 경로에서 실행되지 않는다. `cmd /c 'pushd \\Nadaunproject\nadaunproject\_Site\nadaun-photo-portfolio && npx wrangler deploy ... & popd'`로 임시 드라이브를 붙여 실행한다.)
 7. **전역 스위치**: 워커 변수 `PHOTO_CACHE_VERSION`(현재 `20261102-webp-v1`)은 전 사진 주소에 `_r2v`를 붙인다.
    올리면 7,364장이 한꺼번에 다시 받아가므로 **전체를 갈아야 할 때만** 쓴다.
