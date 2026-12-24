@@ -6,7 +6,7 @@
 - **GitHub 저장소**: `NADAUNCOSET/nadaun-photo-portfolio` (`main`)
 - **호스팅**: Cloudflare Worker `nadaun-photo-portfolio` (`https://photo.nadaun.co/`, 설정: `wrangler.jsonc`)
 - **공개 사진 저장소(R2)**: `nadaun-media` 버킷 → `https://media.nadaun.co/photo/` (`photo/nadaun_logo.webp`, `photo/portfolio/<카테고리>/<프로젝트>/NN.webp`)
-- **자동 사진 동기화(20분 사이클)**: `_사진재생폴더/_원본1000px 사진/<카테고리>/<프로젝트>/`에 원본을 투입하면 `_claude/jellyfin_proxy/_r2/_photo_worker.py`가 긴 변 1000px WebP로 변환해 R2 업로드 후 `_inject_projects.py`가 `index.html`의 `PROJECTS`에 멱등 병합한다. 기존 `PROJECTS` 순서와 수동 구성은 보존한다.
+- **자동 사진 동기화(20분 사이클)**: `_사진재생폴더/_원본1000px 사진/<카테고리>/<프로젝트>/`에 원본을 투입하면 `_claude/jellyfin_proxy/_r2/_photo_worker.py`가 긴 변 1000px WebP로 변환해 R2 업로드 후 `_inject_projects.py`가 `index.html`의 `PROJECTS`에 멱등 병합한다. 기존 `PROJECTS` 순서와 수동 구성은 보존한다. 새 카드가 맨 앞에 오도록 이 자동화를 고치지 않는다(2026-12-24 대표님 “안 고쳐도 되는데”). 행사 카드의 장수·색·표지 고르는 기준은 `_claude/.agents/skills/nadaun/SKILL.md`의 ‘행사 사진을 포트폴리오에 올릴 때’를 따른다.
 
 ## 2. R2 이미지 WebP 고정 규칙 (2026-12-18 확정)
 
@@ -99,10 +99,11 @@
 3. **되돌릴 수 있게**: 덮어쓰기 전 현재 R2 바이트를 작업 폴더에 보관한다(R2는 덮어쓰면 옛 바이트가 사라진다).
 4. **업로드**: 같은 키에 `ContentType='image/webp'`, `CacheControl='public, max-age=31536000, immutable'`로 put 한다.
    (`IfNoneMatch='*'`는 신규 전용이므로 교체에는 쓰지 않는다.) 업로드 후 `head_object`의 ETag가 새 파일 MD5와 같은지 확인한다.
-5. **캐시 가르기**: `index.html`에서 그 카드의 `cover`와 `photos`에 같은 `?v=<날짜>`를 붙인다.
+5. **캐시 가르기**: `_claude/jellyfin_proxy/_r2/_gen_photo_projects.py`의 `CACHE_VERSIONS`에 `"<폴더>": "<날짜>"` 한 줄만 적는다. **2026-12-25부터 모든 카드(손으로 만든 1000 미만, 옛 카드 포함)에 적용된다.** `index.html`은 손대지 않는다.
+   그전에는 생성기가 다시 만드는 79개 카드에만 먹고 나머지 270개는 조용히 무시됐다. 다음 20분 사이클 로그에 `[사진 주소 버전] 기존 카드에 적용`이 나오고, 폴더 이름이 어느 카드에도 없으면 `카드가 화면에 없음`이 나온다.
+   아래는 그 결과로 카드에 붙는 모양이다(`cover`와 `photos`에 같은 `?v=<날짜>`).
    `photos`는 선례대로 `imgs("<폴더>", N).map(src => \`${src}?v=<날짜>\`)` 형태를 쓴다(`webp-guard.mjs`가 `?v=`를 정규화하므로 표지 중복 판정은 그대로 동작한다).
-   **생성 카드(번호 1000 이상)는 `_claude/jellyfin_proxy/_r2/_gen_photo_projects.py`의 `CACHE_VERSIONS`에도 `"<폴더>": "<날짜>"`를 적는다.**
-   여기가 정본이고, 적으면 다음 20분 사이클이 `index.html` 반영·배포까지 한다. 2026-12-23 fflow는 `index.html`에만 적어
+   `CACHE_VERSIONS`가 정본이고, 적으면 다음 20분 사이클이 `index.html` 반영·배포까지 한다. 2026-12-23 fflow는 `index.html`에만 적어
    15분 뒤 자동 병합이 지웠다. 2026-12-24부터 `_inject_projects.py`가 빠진 `?v=`를 이어 주고
    `[사진 주소 버전 유지] id:…`를 남기지만 안전장치일 뿐이다.
 6. **배포·확인**: 자동 사이클이 한 번 더 돈 뒤에도 `?v=`가 남아 있는지까지 본다. 4절의 가드·테스트·배포를 그대로 거친 뒤, `?v=` 붙인 주소로 받은 바이트의 ETag가 새 파일과 같은지 확인한다.
@@ -115,3 +116,5 @@
 그 결과를 바로 교체하지 않는다. 피부를 색으로만 골라 음식·나무·옷이 섞이고, 수정본이 얼굴을 오히려 틀어지게 하는 사진도 있다.
 `_photo_human_skin.py`(맥)로 실제 사람 피부만 다시 재서 `교체후보`로 나온 사진만 승인에 올린다(2026-12-24 753장 → 137장, `photo_human_skin_20261224.md`).
 같은 날 변환기가 얼굴을 구역별로 맞추도록 바뀌어 후보와 수정본을 새로 만들었다. **교체할 때는 `photo_human_skin_localfix_20261224.json`의 `keys`와 `_fix_20261224_localskin/`을 쓰고, 어제 만든 `_fix_20261223_all/`은 쓰지 않는다**(정상 얼굴 57장이 거기서는 기준을 넘는다).
+**올리기 직전에는 `_photo_replace_plan.py`로 화면에 나오는 사진과 맞춘다(2026-12-25).** 후보 215장 중 2장은 카드가 없고, 수원 베이블레이드 5장은 화면에 나오는 폴더 이름이 달라 그대로 올리면 화면이 바뀌지 않는다.
+실제로 바꿀 것은 `photo_replace_plan_20261225.json`의 `replace` 209장(`key`=덮어쓸 R2 파일, `fix`=수정본 이름)이고, 같은 파일의 `cache_versions` 38줄을 5번 단계에 쓴다(날짜는 올리는 날로). 승인 전이라 아직 올리지 않았다.
