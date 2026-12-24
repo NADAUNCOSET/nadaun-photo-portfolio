@@ -41,7 +41,7 @@
   5. **기존 중복 쌍 안전 정리 절차(원본·R2 임의 삭제 금지)**:
      - 연도 오기 등으로 과거에 이미 게시된 중복 쌍이 발견되면 NAS 원본·R2 파일을 임의로 지우지 않고, 먼저 양쪽 원본의 파일 크기·EXIF 촬영/내보내기 일시(`DateTime`)를 대조한다.
      - 대표님 확인 후 중복 항목만 `_claude/jellyfin_proxy/_r2/_photo_tombstones.json`과 `_gen_photo_projects.py` `EXCLUDE`에 등록하고 `index.html` 노출 카드만 정리한다.
-     - 2026-12-18 확인된 기존 잔존 1쌍(`Family/20240301_김성기/00.webp` ↔ `Family/20250301_김성기/00.webp`): 양쪽 원본 `A2.jpg`(127,793B) 완전 동일, 촬영 `DateTimeOriginal=2025:03:01 12:23:02`, 내보내기 `DateTime=2025:03:03 14:00:03` 확인(2025년본이 원본 연도, 2024년 카드는 연도 오기 중복 후보). 2026-12-24 비교 화면 `agent.nadaun.co/agents/plans/family-photo-pair/index.html`로 대표님 결정 대기, 카드 변경 없음.
+     - 2026-12-18 확인된 기존 잔존 1쌍(`Family/20240301_김성기/00.webp` ↔ `Family/20250301_김성기/00.webp`): 양쪽 원본 `A2.jpg`(127,793B) 완전 동일, 촬영 `DateTimeOriginal=2025:03:01 12:23:02`, 내보내기 `DateTime=2025:03:03 14:00:03` 확인(2025년본이 원본 연도, 2024년 카드는 연도 오기 중복 후보). 비교 화면 `agent.nadaun.co/agents/plans/family-photo-pair/index.html`을 보시고 2026-12-24 11:31 대표님이 2024년 카드 내리기로 결정. `EXCLUDE`(생성기·워커)·tombstone 등록 후 `index.html`의 2024년 카드(1008)만 뺐다(349→348장). 2025년 카드(1019)·NAS·R2 원본 유지. 되돌리기 사본 `_private/operations/family-dup-20261224/`.
 - **카테고리·폴더 경로 불일치 5중 차단 (2026-12-19 보강)**:
   1. **로컬 셋업(`setup_portfolio.py`)**: `--category`가 14개 공식 카테고리(`CANONICAL_PHOTO_CATEGORIES`)와 정확히 일치하고 `--slug`에 중첩 `/`가 없는지 검증한다.
   2. **수동 R2 업로드(`cloudflare/photo_webp_r2.py`)**: `photo/portfolio/<카테고리>/<프로젝트>` 경로의 폴더명이 공식 카테고리 목록과 일치하는지 검증하고, `--category` 지정 시 R2 폴더명과 교차 검증해 불일치 업로드를 차단한다.
