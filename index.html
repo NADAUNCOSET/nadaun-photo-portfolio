@@ -1450,6 +1450,7 @@ const mTrack = document.createElement('div'); mTrack.className='client-index'; m
 
 
 /* ── BUILD PROJECT GRID ── */
+const FIXED_COVER_IDS = new Set([1470]);  // THE NEW GREY NIGHT: 무작위 대신 지정 표지 (2026-12-24 대표 지시)
 const projectCovers = new Map();
 const projectShuffleRanks = new Map();
 const pGrid = document.getElementById('pGrid');
@@ -1494,7 +1495,7 @@ function buildGrid(animate){
       const img = document.createElement('img');
       img.className = 'pcard-img';
       const _ph = (proj.photos && proj.photos.length) ? proj.photos : [proj.cover];
-      if (!projectCovers.has(proj.id)) projectCovers.set(proj.id, _ph[Math.floor(Math.random() * _ph.length)]);
+      if (!projectCovers.has(proj.id)) projectCovers.set(proj.id, FIXED_COVER_IDS.has(proj.id) ? proj.cover : _ph[Math.floor(Math.random() * _ph.length)]);
       img.src = projectCovers.get(proj.id);
       img.alt = 'NADAUN 나다운 촬영 - ' + proj.name;
       img.loading = i < 2 ? 'eager' : 'lazy';
