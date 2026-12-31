@@ -15,12 +15,12 @@
    - SNS 공유용 `<meta property="og:image">`(`/og-image.jpg`, 1200×630)와 파비콘(`favicon-*.png`, `apple-touch-icon.png`)은 플랫폼 규격상 유지한다.
 2. **용량·캐시 기준**: 모든 공개 WebP는 `Content-Type: image/webp`, `Cache-Control: public, max-age=31536000, immutable`, 용량 **목표 200KB 이하 / 절대 상한 500KB 이하**를 지킨다.
 3. **수동 변환·R2 업로드 도구 (`cloudflare/photo_webp_r2.py`)**:
-   - EXIF 정방향 보정, sRGB 색공간 통일, 알파 보존, 500KB 상한 검증, `IfNoneMatch="*"` 불변 R2 업로드, 공개 `HEAD` 검증까지 일괄 수행한다.
+   - EXIF 정방향 보정, sRGB 색공간 통일(CMYK/16비트 회색 포함), 알파 보존, 공용 변환기(`_claude/jellyfin_proxy/_r2/_photo_encode.py`, `color_guard=True`) 기반 피부·중성색 치우침 보정, 500KB 상한 검증, `IfNoneMatch="*"` 불변 R2 업로드, 공개 `HEAD` 검증 및 신규 업로드 시 `_state/photo-color/uploads.jsonl` 색 기록까지 일괄 수행한다(2026-12-25 보강).
    - 포트폴리오 폴더 업로드 예:
      `python3 -B cloudflare/photo_webp_r2.py --src-dir <사진폴더> --r2-prefix photo/portfolio/<카테고리>/<프로젝트> --sequential --upload --receipt _private/operations/<작업명>/r2-upload-receipt.json`
    - 단일 로고/그래픽 무손실 WebP 업로드 예:
      `python3 -B cloudflare/photo_webp_r2.py --file images/nadaun_logo.png --r2-key photo/nadaun_logo.webp --lossless --max-edge 4096 --local-out images/nadaun_logo.webp --upload`
-   - 로컬 압축 보조 도구 `compress_photos.py` 및 `setup_portfolio.py`도 긴 변 1000px·sRGB·EXIF 정방향·500KB 상한·`.webp` 전용으로 통일되어 있으며 `.jpg` 경로를 생성하지 않는다.
+   - 로컬 압축 보조 도구 `compress_photos.py`·`setup_portfolio.py` 및 폴더 재싱크 도구 `_claude/jellyfin_proxy/_r2/_sync_folder.py`도 동일한 긴 변 1000px·sRGB·EXIF 정방향·피부·중성색 보정·500KB 상한·`.webp` 전용으로 통일되어 있으며 `.jpg` 경로를 생성하지 않는다.
 
 ## 3. 자동 배포 차단 가드 및 대표 이미지 중복 · 카테고리·폴더 정합 체계 (`cloudflare/webp-guard.mjs`)
 
@@ -120,3 +120,21 @@
 실제로 바꿀 것은 `photo_replace_plan_20261225.json`의 `replace` 209장(`key`=덮어쓸 R2 파일, `fix`=수정본 이름)이고, 같은 파일의 `cache_versions` 38줄을 5번 단계에 쓴다(날짜는 올리는 날로). **2026-12-29 수빈 승인으로 209장 모두 교체했다. 다시 올리지 않는다**(결과·되돌리기는 `_claude/jellyfin_proxy/_r2/README.md`의 `209장 교체 완료`).
 **올리기는 `_photo_replace_apply.py`로 한다(2026-12-29).** 위 2~4단계(원본·공개본·수정본 대조, 이전 파일 보관, 업로드 확인)를 한 번에 하고 되돌리기도 된다.
 같은 폴더에서 `--plan photo_replace_plan_20261229.json --report 결과.json`으로 당일 다시 점검하고, 승인 뒤 `--report 결과.json --upload --approved-by 이름`을 붙인다. 끝나면 출력된 줄을 5번 단계에 적는다.
+
+## 6. 포스터형 썸네일 (`photo/thumbs/`) 및 신규 자동 생성·검수 규칙 (2026-12-31 GO 승인 · 라이브 반영 완료)
+
+대표님 지시(2026-12-31 14:16) 및 **GO 승인(2026-12-31 17:03)**: 기존 349편과 `_사진재생폴더/_원본1000px 사진/` 투입 후 20분 자동 동기화(`_auto_sync.py`)로 올라오는 신규 사진 프로젝트에 `video.nadaun.co`와 같은 브랜드 우선 v03 포스터형 썸네일을 통일 적용·라이브 활성화 완료(`THUMB_VER = '1'`, R2 `photo/thumbs/<id>.webp` 349/349 업로드·ETag 일치 · GitHub `8a22d16` · Cloudflare Worker `8c8721e5-8b91-47d8-84e5-2c254161d1bd`). 상세 실측·390px 전후 비교표·예외는 `_claude/logs/photo-nadaun-thumbnails-20261231/검수_20261231_서하/디자인수정기준.md`와 `_claude/.agents/skills/nadaun/references/thumbnail-by-channel.md`를 따른다.
+
+1. **원본 사진 100% 보존 · 별도 썸네일 경로 분리:**
+   - 기존 `photo/portfolio/<카테고리>/<폴더>/NN.webp`(6,547장)와 `PROJECTS` 배열의 `cover`·`photos`·피부/중성색 장부(`live_ledger.json`)는 수정하지 않고, 별도 R2 키 **`photo/thumbs/<id>.webp`**(`Content-Type: image/webp`, `Cache-Control: public, max-age=31536000, immutable`, 목표 ≤200KB · 상한 ≤480KB)로 분리 생성한다.
+   - `cloudflare/worker.mjs`의 `/images/*` → `https://media.nadaun.co/photo/*` 307 리다이렉트를 그대로 사용해 `index.html`은 `images/thumbs/${proj.id}.webp?v=${THUMB_VER}`(로드 실패 시 `proj.cover` 폴백)를 렌더한다.
+   - 목록 카드의 중복 호버 텍스트(`.pcard-info`)는 숨기고 `.pcard-img` 기본 밝기 감쇄(`filter: none`)를 해제하되, 클릭 후 갤러리·라이트박스 및 이전/다음 미리보기(`prev.cover`/`next.cover`)는 무문자 원본을 유지한다.
+2. **비율·축소 가독성·우측 `#filterWrap` 간섭 차단:**
+   - 가로 16:9(`Corporate`·`Concert & Festival`·`External Event`) = `1280×720`, 세로 3:4(나머지 11개 카테고리) = `900×1200`. 상단 사진 노출 `≥ 70%`(프로필 `≥ 78%`, 상단 원본 색 무보정 LANCZOS 리사이즈), 제목·로고 대비 `≥ 3.0:1`, 작은 글 대비 `≥ 4.5:1`, 자간 `-0.02~-0.03em`.
+   - `photo.nadaun.co`는 **PC 1440px 6열(`227.3px`) · 모바일 390px 2열(`181.0px`)**이므로 가로 16:9는 1줄 제목(`70px`, PC `9.2px` / 모바일 `7.4px`)을 원칙으로 한다(가로 2줄 `48px`은 PC `6.4px`·모바일 `5.1px`로 매우 작음). 핵심 브랜드명은 반드시 로고·큰 제목 자리에 두고, 좌측 기준선(`x=56` 가로 / `x=52` 세로, 가로 우측 14% 비움)으로 정렬해 우측 고정 `#filterWrap` 간섭을 막는다.
+3. **불량 커버·원본 문자 중복·브랜드 표기 검증:**
+   - 흑화면(`#1316 MANFROTTO` `00→01`), 잘린 로고(`#1295 JUNG SAEM MOOL Black Cushion` `00→04`), 세로↔가로 극단 비율 불일치, 이미 인쇄 타이틀이 들어간 완성 포스터(`Poster`·`PAP` 등)는 같은 프로젝트의 무문자 클린 컷(`THUMB_SOURCE_OVERRIDES`)을 우선 지정하거나 중복 예외를 기록한다.
+   - 동일 브랜드의 카테고리 간 표기(`K2 SAFETY` 등)를 단일화하고, 일반명·약어 등 미확정 브랜드명은 추측하지 않고 대표님 확인을 받는다.
+4. **자동화 활성화 및 캐시 갱신·라이브 재검:**
+   - `_auto_sync.py`의 `photo-thumb` 단계(`_gen_photo_thumbs.py`)는 `index.html`에 `const THUMB_VER = '1'`이 활성화되어 있으므로, 앞으로 `_사진재생폴더/_원본1000px 사진/`에 신규 프로젝트가 투입되면 `photo-worker` → `photo-gen` → `photo-inject` 직후 R2 `photo/thumbs/<id>.webp`가 없는 신규 프로젝트만 자동 생성·품질 검수·업로드한다(2026-12-31 17:08 `--dry-run` 확인: `total: 349, existing: 349, todo: 0`).
+   - 썸네일을 추후 교체할 때는 `immutable` 1년 캐시 때문에 반드시 `THUMB_VER`를 올리고 4절의 `prepare-assets.mjs`·단위 시험·`wrangler deploy` 후 PC 1440px·모바일 390px 라이브 화면에서 새 썸네일 노출과 우측 `#filterWrap` 비간섭을 직접 확인한다.
