@@ -1,4 +1,4 @@
-import {readFile,readdir,mkdir,copyFile,writeFile} from 'node:fs/promises';
+import {readFile,readdir,mkdir,copyFile,writeFile,rm} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -7,11 +7,13 @@ const here=path.dirname(fileURLToPath(import.meta.url)),root=path.resolve(here,'
 const source=site==='nadaun-photo-portfolio'?root:path.join(root,'src'),publicDir=path.join(here,'public');
 if(site==='nadaun-photo-portfolio')await assertPhotoPortfolioWebp(source);
 await mkdir(publicDir,{recursive:true});
+const excludedPublicFiles=new Set(site==='nadaun-photo-portfolio'?['nadaun-portfolio.html']:[]);
+for(const name of excludedPublicFiles)await rm(path.join(publicDir,name),{force:true});
 const extensions=new Set(['.html','.css','.js','.webmanifest','.ico','.png','.svg','.jpg']);
 const records=[];
 for(const item of await readdir(source,{withFileTypes:true})){
  const name=item.name;
- if(!item.isFile()||name.startsWith('.')||!(extensions.has(path.extname(name))||['ads.txt','robots.txt','sitemap.xml','indexnow-verification.txt','agency-manifest.json'].includes(name)))continue;
+ if(!item.isFile()||name.startsWith('.')||excludedPublicFiles.has(name)||!(extensions.has(path.extname(name))||['ads.txt','robots.txt','sitemap.xml','indexnow-verification.txt','agency-manifest.json'].includes(name)))continue;
  const bytes=await readFile(path.join(source,name));await copyFile(path.join(source,name),path.join(publicDir,name));
  records.push({path:'/'+name,source:path.relative(root,path.join(source,name)).replaceAll('\\','/'),bytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex')});
 }

@@ -29,6 +29,9 @@ export default {async fetch(request,env){
  if(pathname.split('/').some(p=>p.startsWith('.'))||pathname.includes('\\')||pathname.includes('\0'))return finish(new Response('Not found',{status:404}),head);
  if(pathname==='/api/contact'){const denied=contactMutationGuard(request);if(denied)return finish(denied);return finish(await contact(request,env));}
  if(!['GET','HEAD'].includes(request.method))return finish(new Response('Method not allowed',{status:405,headers:{Allow:'GET, HEAD'}}));
+ if(PHOTO&&pathname==='/nadaun-portfolio.html'){
+  return finish(new Response(null,{status:301,headers:{Location:new URL('/',url).href,'Cache-Control':'public, max-age=86400'}}),head);
+ }
  if(PHOTO&&pathname.startsWith('/images/')){
   const target=new URL('https://media.nadaun.co/photo/'+pathname.slice('/images/'.length));target.search=url.search;
   return finish(new Response(null,{status:307,headers:{Location:versionedPhoto(target,env).href}}),head);

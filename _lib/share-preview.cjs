@@ -29,6 +29,15 @@ function coverUrl(project) {
     .split('/').map(segment => encodeURIComponent(decodeURIComponent(segment))).join('/') + cover.search;
 }
 
+function preloadUrl(project, isProjectPage = false) {
+  if (isProjectPage) {
+    const cover = new URL(project.cover, SITE + '/');
+    return cover.pathname + cover.search;
+  }
+  const match = template.match(/const THUMB_VER = '([^']+)'/);
+  return match ? `/images/thumbs/${project.id}.webp?v=${encodeURIComponent(match[1])}` : coverUrl(project);
+}
+
 function imageUrl(project) {
   const version = createHash('sha256').update(project.cover).digest('hex').slice(0,12);
   return `${SITE}/share-image/${project.id}.webp?v=${version}`;
@@ -202,7 +211,7 @@ function renderPreview(slug = '', id, revision) {
   }
   html = html.replace(/(<link rel="canonical" href=")[^"]*(")/, (_, before, after) => before + escapeHtml(url.href) + after)
     .replace(/\s*<meta property="og:image:(?:width|height|type|alt)"[^>]*>/g, '')
-    .replace(/(<link rel="preload" as="image" type="image\/webp" href=")[^"]*(")/, (_, before, after) => before + escapeHtml(coverUrl(representative)) + after)
+    .replace(/(<link rel="preload" as="image" type="image\/webp" href=")[^"]*(")/, (_, before, after) => before + escapeHtml(preloadUrl(representative, Boolean(project))) + after)
     .replace('</head>', () => '  ' + extra.join('\n  ') + '\n</head>');
   html = html.replace(/<body>/, () => '<body>\n' + noscriptWorks(listed, category ? `${category} 사진 작품` : '사진 작품 목록', catSeo ? catSeo.intro : ''));
   return {html, image, title, url:url.href, representative, category};

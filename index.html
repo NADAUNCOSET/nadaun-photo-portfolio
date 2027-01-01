@@ -38,8 +38,8 @@
   <meta name="author" content="NADAUN">
   <link rel="canonical" href="https://photo.nadaun.co/">
 
-  <!-- LCP preload: 첫 카드 커버 이미지 (OG와 동일) -->
-  <link rel="preload" as="image" type="image/webp" href="images/portfolio/Concert%20%26%20Festival/pepsi-festa/00.webp" fetchpriority="high">
+  <!-- LCP preload: 첫 카드 포스터 썸네일 -->
+  <link rel="preload" as="image" type="image/webp" href="/images/thumbs/1475.webp?v=1" fetchpriority="high">
 
   <!-- Open Graph -->
   <meta property="og:type" content="website">
@@ -934,6 +934,7 @@
     .pcard-img { filter: none; }
     .pcard:hover .pcard-img { filter: brightness(.84); transform: scale(1.03); }
     .pcard-info { display: none !important; }
+    .projects-grid-split { display: flex; flex-direction: column; gap: 4px; }
 </style>
 <link rel="icon" type="image/x-icon" href="/favicon.ico">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
@@ -1488,46 +1489,72 @@ function buildGrid(animate){
   const projCount = document.getElementById('projCount');
   if(projCount) projCount.textContent = filtered.length + ' Projects';
 
+  function createCard(proj, i){
+    const col = COLS[i % COLS.length];
+    const card = document.createElement('div');
+    card.className = 'pcard ' + col + (RATIO45.has(proj.category) ? ' ratio45' : '');
+    card.dataset.id = proj.id;
+    card.tabIndex = 0; card.setAttribute('role','button'); card.setAttribute('aria-label',proj.name);
+    card.addEventListener('keydown', e => { if (e.key==='Enter' || e.key===' ') { e.preventDefault(); openLightbox(proj.id,0); } });
+
+    const img = document.createElement('img');
+    img.className = 'pcard-img';
+    const thumbSrc = `/images/thumbs/${proj.id}.webp?v=${THUMB_VER}`;
+    img.src = thumbSrc;
+    img.onerror = function() { if (this.dataset.fb) return; this.dataset.fb = '1'; this.src = proj.cover; };
+    img.alt = 'NADAUN 나다운 촬영 - ' + proj.name;
+    img.loading = i < 6 ? 'eager' : 'lazy';
+    img.decoding = 'async';
+    if (i < 2) img.fetchPriority = 'high';
+
+    const info = document.createElement('div'); info.className = 'pcard-info';
+    const name = document.createElement('div'); name.className = 'pcard-name'; name.textContent = proj.name;
+    const meta = document.createElement('div'); meta.className = 'pcard-meta'; meta.textContent = proj.photos.length + ' Photos';
+    info.appendChild(name); info.appendChild(meta);
+
+    const badge = document.createElement('div'); badge.className = 'pcard-badge'; badge.textContent = proj.photos.length + ' Photos';
+    const open  = document.createElement('div'); open.className  = 'pcard-open';  open.textContent = '↗';
+
+    const idt = document.createElement('div'); idt.className='pcard-id'; idt.textContent='#'+proj.id;
+    card.appendChild(img); card.appendChild(info); card.appendChild(badge); card.appendChild(open); card.appendChild(idt);
+    card.addEventListener('click', () => openLightbox(proj.id, 0));
+    return card;
+  }
+
   function render(){
     while(pGrid.firstChild) pGrid.removeChild(pGrid.firstChild);
-    filtered.forEach((proj,i)=>{
-      const col = COLS[i % COLS.length];
-      const card = document.createElement('div');
-      card.className = 'pcard ' + col + (RATIO45.has(proj.category) ? ' ratio45' : '');
-      card.dataset.id = proj.id;
-      card.tabIndex = 0; card.setAttribute('role','button'); card.setAttribute('aria-label',proj.name);
-      card.addEventListener('keydown', e => { if (e.key==='Enter' || e.key===' ') { e.preventDefault(); openLightbox(proj.id,0); } });
-
-      const img = document.createElement('img');
-      img.className = 'pcard-img';
-      const thumbSrc = `images/thumbs/${proj.id}.webp?v=${THUMB_VER}`;
-      img.src = thumbSrc;
-      img.onerror = function() { if (this.dataset.fb) return; this.dataset.fb = '1'; this.src = proj.cover; };
-      img.alt = 'NADAUN 나다운 촬영 - ' + proj.name;
-      img.loading = i < 2 ? 'eager' : 'lazy';
-      img.decoding = 'async';
-      if (i < 2) img.fetchPriority = 'high';
-
-      const info = document.createElement('div'); info.className = 'pcard-info';
-      const name = document.createElement('div'); name.className = 'pcard-name'; name.textContent = proj.name;
-      const meta = document.createElement('div'); meta.className = 'pcard-meta'; meta.textContent = proj.photos.length + ' Photos';
-      info.appendChild(name); info.appendChild(meta);
-
-      const badge = document.createElement('div'); badge.className = 'pcard-badge'; badge.textContent = proj.photos.length + ' Photos';
-      const open  = document.createElement('div'); open.className  = 'pcard-open';  open.textContent = '↗';
-
-      const idt = document.createElement('div'); idt.className='pcard-id'; idt.textContent='#'+proj.id;
-      card.appendChild(img); card.appendChild(info); card.appendChild(badge); card.appendChild(open); card.appendChild(idt);
-      pGrid.appendChild(card);
-      card.addEventListener('click', () => openLightbox(proj.id, 0));
-    });
-    if (animate && !matchMedia('(prefers-reduced-motion:reduce)').matches) gsap.from(pGrid.children, {
+    if (activeMain === 'all') {
+      const landscape = filtered.filter(p => !RATIO45.has(p.category));
+      const portrait = filtered.filter(p => RATIO45.has(p.category));
+      if (landscape.length && portrait.length) {
+        pGrid.className = 'projects-grid-split';
+        let idx = 0;
+        const landGrid = document.createElement('div');
+        landGrid.className = 'projects-grid';
+        landGrid.dataset.aspectGroup = 'landscape';
+        landscape.forEach(proj => landGrid.appendChild(createCard(proj, idx++)));
+        const portGrid = document.createElement('div');
+        portGrid.className = 'projects-grid';
+        portGrid.dataset.aspectGroup = 'portrait';
+        portrait.forEach(proj => portGrid.appendChild(createCard(proj, idx++)));
+        pGrid.appendChild(landGrid);
+        pGrid.appendChild(portGrid);
+      } else {
+        pGrid.className = 'projects-grid';
+        filtered.forEach((proj, i) => pGrid.appendChild(createCard(proj, i)));
+      }
+    } else {
+      pGrid.className = 'projects-grid';
+      filtered.forEach((proj, i) => pGrid.appendChild(createCard(proj, i)));
+    }
+    const cards = pGrid.querySelectorAll('.pcard');
+    if (animate && !matchMedia('(prefers-reduced-motion:reduce)').matches) gsap.from(cards, {
       opacity: 0, y: 20, duration: .45, ease: 'power3.out',
       stagger: { amount: 0.45, from: 'start' }
     });
   }
 
-  gsap.killTweensOf(pGrid.children);
+  gsap.killTweensOf(pGrid.querySelectorAll('.pcard'));
   render();
 }
 
